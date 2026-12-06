@@ -42,7 +42,7 @@
 
 // Rotation and mirroring selectors, spelled as "scoped" enums without
 // needing C++11: the namespace keeps the SSD1963_Rotation::DEG_90 spelling
-// (GTG 4.6 / Energia builds with gnu++98 by default, and a plain `enum class`
+// (GCC 4.6 / Energia builds with gnu++98 by default, and a plain `enum class`
 // would force -std=gnu++0x on every sketch that includes this header).
 namespace SSD1963_Rotation {
   enum e {
