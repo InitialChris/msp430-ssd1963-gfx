@@ -17,6 +17,7 @@ Targets the legacy MSP430/Energia GCC 4.6 toolchain.
 - **Window cache:** when the same window is opened twice in a row, only `0x2C` is sent instead of the full `0x2A`/`0x2B`/`0x2C` set.
 - **Hardware rotation & mirroring:** 0/90/180/270° plus X/Y flips (`0x36`), panel on/off, PWM backlight.
 - **Full `Adafruit_GFX` API:** all primitives plus `GFXfont` custom fonts (glyphs fall back to the generic path).
+- **C++98-clean:** no `-std=` flag and no C++11 construct in the headers, so it builds with the plain Energia/GCC 4.6 defaults.
 
 ## Hardware notes
 
@@ -53,8 +54,10 @@ lib_deps =
 
 build_flags =
   -Iinclude
-  -std=gnu++0x   ; required: the driver header uses scoped enums (C++11)
 ```
+
+No `-std=` flag is needed: the driver, the examples and the GFX fork build with the toolchain
+default (`gnu++98`, GCC 4.6).
 
 The [`Adafruit-GFX-MSP430`](https://github.com/InitialChris/Adafruit-GFX-MSP430) fork is required since the official Adafruit GFX library needs C++11 features and headers that the legacy `msp430-gcc` toolchain does not provide.
 
