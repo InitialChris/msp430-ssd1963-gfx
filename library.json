@@ -1,0 +1,51 @@
+{
+  "name": "msp430-ssd1963-gfx",
+  "version": "1.0.0",
+  "description": "SSD1963 16-bit parallel TFT driver for MSP430/Energia (and AVR), built on Adafruit_GFX: single-window streaming primitives, accelerated 5x8 text, hardware rotation and mirroring, PWM backlight.",
+  "keywords": [
+    "ssd1963",
+    "tft",
+    "lcd",
+    "msp430",
+    "energia",
+    "display",
+    "adafruit-gfx",
+    "16-bit",
+    "8080"
+  ],
+  "authors": [
+    {
+      "name": "InitialChris",
+      "url": "https://github.com/InitialChris",
+      "maintainer": true
+    }
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/InitialChris/msp430-ssd1963-gfx",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/InitialChris/msp430-ssd1963-gfx.git"
+  },
+  "frameworks": "arduino",
+  "platforms": "timsp430",
+  "headers": "SSD1963_16bit.h",
+  "dependencies": [
+    {
+      "name": "Adafruit GFX MSP430",
+      "version": "https://github.com/InitialChris/Adafruit-GFX-MSP430"
+    }
+  ],
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "flags": [
+      "-std=gnu++0x"
+    ]
+  },
+  "export": {
+    "exclude": [
+      ".vscode",
+      "**/.vscode"
+    ]
+  }
+}
