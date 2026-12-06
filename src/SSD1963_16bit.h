@@ -79,6 +79,7 @@ public:
   void writeFillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) SSD1963_OVERRIDE;
   void writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) SSD1963_OVERRIDE;
   void writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) SSD1963_OVERRIDE;
+  void writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color) SSD1963_OVERRIDE;
 
 
   void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) SSD1963_OVERRIDE;
