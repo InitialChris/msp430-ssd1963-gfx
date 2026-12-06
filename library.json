@@ -1,7 +1,7 @@
 {
   "name": "msp430-ssd1963-gfx",
   "version": "1.0.0",
-  "description": "SSD1963 16-bit parallel TFT driver for MSP430/Energia (and AVR), built on Adafruit_GFX: single-window streaming primitives, accelerated 5x8 text, hardware rotation and mirroring, PWM backlight.",
+  "description": "SSD1963 16-bit parallel TFT driver for MSP430/Energia, built on Adafruit_GFX.",
   "keywords": [
     "ssd1963",
     "tft",
