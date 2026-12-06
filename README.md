@@ -56,9 +56,6 @@ build_flags =
   -Iinclude
 ```
 
-No `-std=` flag is needed: the driver, the examples and the GFX fork build with the toolchain
-default (`gnu++98`, GCC 4.6).
-
 The [`Adafruit-GFX-MSP430`](https://github.com/InitialChris/Adafruit-GFX-MSP430) fork is required since the official Adafruit GFX library needs C++11 features and headers that the legacy `msp430-gcc` toolchain does not provide.
 
 ## Configuration
