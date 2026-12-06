@@ -37,10 +37,7 @@
   ],
   "build": {
     "srcDir": "src",
-    "includeDir": "src",
-    "flags": [
-      "-std=gnu++0x"
-    ]
+    "includeDir": "src"
   },
   "export": {
     "exclude": [

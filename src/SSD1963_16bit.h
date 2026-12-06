@@ -40,19 +40,27 @@
   #define SSD1963_OVERRIDE
 #endif
 
-enum class SSD1963_Rotation : uint8_t {
-  DEG_0   = 0,
-  DEG_90  = 1,
-  DEG_180 = 2,
-  DEG_270 = 3
-};
+// Rotation and mirroring selectors, spelled as "scoped" enums without
+// needing C++11: the namespace keeps the SSD1963_Rotation::DEG_90 spelling
+// (GTG 4.6 / Energia builds with gnu++98 by default, and a plain `enum class`
+// would force -std=gnu++0x on every sketch that includes this header).
+namespace SSD1963_Rotation {
+  enum e {
+    DEG_0   = 0,
+    DEG_90  = 1,
+    DEG_180 = 2,
+    DEG_270 = 3
+  };
+}
 
-enum class SSD1963_Mirror : uint8_t {
-  NONE      = 0x00,
-  MIRROR_X  = 0x01,
-  MIRROR_Y  = 0x02,
-  MIRROR_XY = 0x03
-};
+namespace SSD1963_Mirror {
+  enum e {
+    NONE      = 0x00,
+    MIRROR_X  = 0x01,
+    MIRROR_Y  = 0x02,
+    MIRROR_XY = 0x03
+  };
+}
 
 // Ensure to include the correct defs file for your platform called "SSD1963_defs.h" in the include path.
 class SSD1963_16bit : public Adafruit_GFX {
@@ -85,8 +93,8 @@ public:
   /* ----- Extra ----- */
   void setMirror(uint8_t m);
 
-  void setRotation(SSD1963_Rotation r) { setRotation(static_cast<uint8_t>(r)); }
-  void setMirror(SSD1963_Mirror m) { setMirror(static_cast<uint8_t>(m)); }
+  void setRotation(SSD1963_Rotation::e r) { setRotation(static_cast<uint8_t>(r)); }
+  void setMirror(SSD1963_Mirror::e m) { setMirror(static_cast<uint8_t>(m)); }
 
   void pushColors(const uint16_t *data, uint32_t n);
   void pushColors(const uint16_t *data, int16_t w, int16_t h);

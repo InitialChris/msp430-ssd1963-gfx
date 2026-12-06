@@ -17,16 +17,16 @@ void enableRefresh(bool enable) {
 }
 
 namespace Color {
-  constexpr uint16_t Black     = 0x0000;
-  constexpr uint16_t White     = 0xFFFF;
-  constexpr uint16_t Red       = 0xF800;
-  constexpr uint16_t Green     = 0x07E0;
-  constexpr uint16_t Blue      = 0x001F;
-  constexpr uint16_t Cyan      = 0x07FF;
-  constexpr uint16_t Magenta   = 0xF81F;
-  constexpr uint16_t Yellow    = 0xFFE0;
-  constexpr uint16_t DarkGray  = 0x2104;
-  constexpr uint16_t LightGray = 0xC618;
+  const uint16_t Black     = 0x0000;
+  const uint16_t White     = 0xFFFF;
+  const uint16_t Red       = 0xF800;
+  const uint16_t Green     = 0x07E0;
+  const uint16_t Blue      = 0x001F;
+  const uint16_t Cyan      = 0x07FF;
+  const uint16_t Magenta   = 0xF81F;
+  const uint16_t Yellow    = 0xFFE0;
+  const uint16_t DarkGray  = 0x2104;
+  const uint16_t LightGray = 0xC618;
 }
 
 static void printCentered(const char *text, int16_t y, uint8_t size, uint16_t fg, uint16_t bg) {
@@ -96,7 +96,8 @@ static void demoSolidFills_WithoutTearing() {
     const uint16_t palette[] = {
         Color::Red, Color::Green, Color::Blue, Color::White, Color::Black
     };
-    for (uint16_t c : palette) {
+    for (uint8_t i = 0; i < sizeof(palette) / sizeof(palette[0]); i++) {
+        const uint16_t c = palette[i];
         // Disable display refresh to avoid tearing during fill
         tft.enableDisplay(false);
         // Wait that the command has been processed by the controller before filling the screen (after VSYNC)
@@ -114,7 +115,8 @@ static void demoSolidFills() {
     const uint16_t palette[] = {
         Color::Red, Color::Green, Color::Blue, Color::White, Color::Black
     };
-    for (uint16_t c : palette) {
+    for (uint8_t i = 0; i < sizeof(palette) / sizeof(palette[0]); i++) {
+        const uint16_t c = palette[i];
         tft.fillScreen(c);
         printCentered("Solid fill", tft.height() / 2 - 8, 2, ~c, c);
         delay(32);
@@ -208,8 +210,8 @@ static void showFinalScreen() {
 
   // 16x16 icon + URL centered together as a single horizontal block
   const char *ghUrl = "github.com/InitialChris/";
-  constexpr int16_t iconSize = 16;
-  constexpr int16_t iconGap  = 8;
+  const int16_t iconSize = 16;
+  const int16_t iconGap  = 8;
   const int16_t urlY = 144;
 
   int16_t x1, y1;
@@ -230,14 +232,14 @@ static void showFinalScreen() {
 }
 
 static void updateBouncingBox() {
-  static constexpr int16_t boxW = 29;
-  static constexpr int16_t boxH = 15;
+  static const int16_t boxW = 29;
+  static const int16_t boxH = 15;
 
   static const uint16_t colors[] = {
     Color::Cyan, Color::Magenta, Color::Yellow,
     Color::Green, Color::Red, Color::Blue, Color::White
   };
-  static constexpr uint8_t colorCount = sizeof(colors) / sizeof(colors[0]);
+  static const uint8_t colorCount = sizeof(colors) / sizeof(colors[0]);
 
   const int16_t minX = 12;
   const int16_t maxX = tft.width() - 12 - boxW;

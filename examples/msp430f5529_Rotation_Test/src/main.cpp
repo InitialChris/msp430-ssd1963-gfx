@@ -6,13 +6,13 @@ SSD1963_16bit tft;
 #define SSD1963_BACKLIGHT_PIN  P8_1
 
 namespace Color {
-  constexpr uint16_t Black  = 0x0000;
-  constexpr uint16_t White  = 0xFFFF;
-  constexpr uint16_t Red    = 0xF800;
-  constexpr uint16_t Green  = 0x07E0;
-  constexpr uint16_t Blue   = 0x001F;
-  constexpr uint16_t Yellow = 0xFFE0;
-  constexpr uint16_t Cyan   = 0x07FF;
+  const uint16_t Black  = 0x0000;
+  const uint16_t White  = 0xFFFF;
+  const uint16_t Red    = 0xF800;
+  const uint16_t Green  = 0x07E0;
+  const uint16_t Blue   = 0x001F;
+  const uint16_t Yellow = 0xFFE0;
+  const uint16_t Cyan   = 0x07FF;
 }
 
 static const char *const ROT_NAMES[4] = {
@@ -68,8 +68,8 @@ static void drawCenteredText(int16_t centerY, const char *text, uint8_t size, ui
 static void renderPattern() {
   const int16_t w = tft.width();
   const int16_t h = tft.height();
-  constexpr int16_t boxW = 86;
-  constexpr int16_t boxH = 26;
+  const int16_t boxW = 86;
+  const int16_t boxH = 26;
 
   // Blank panel during full-screen clear to avoid visible wipe
   tft.enableDisplay(false);
