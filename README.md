@@ -53,6 +53,7 @@ lib_deps =
 
 build_flags =
   -Iinclude
+  -std=gnu++0x   ; required: the driver header uses scoped enums (C++11)
 ```
 
 The [`Adafruit-GFX-MSP430`](https://github.com/InitialChris/Adafruit-GFX-MSP430) fork is required since the official Adafruit GFX library needs C++11 features and headers that the legacy `msp430-gcc` toolchain does not provide.
