@@ -401,6 +401,65 @@ void SSD1963_16bit::writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t col
   fillRectRaw(x, y, 1, h, color);
 }
 
+// Adafruit_GFX::writeLine() walks a line one pixel at a time, and every
+// writePixel() opens a 1x1 GRAM window: with this driver that is ~40 us of
+// commands per pixel, i.e. ~19 ms for one 480-pixel horizontal drawLine().
+// Here the pixels that share a scan row are streamed as one solid run, so an
+// axis-aligned line costs a single window and a diagonal line costs one window
+// per row it crosses. The Bresenham sequence is the same as Adafruit's, so the
+// set of pixels drawn is identical.
+void SSD1963_16bit::writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color) {
+  // Axis-aligned lines: one window for the whole span. This is the path
+  // Adafruit_GFX::drawLine() takes, through drawFastHLine()/drawFastVLine().
+  if (y0 == y1) {
+    if (x0 > x1) { int16_t t = x0; x0 = x1; x1 = t; }
+    fillRect(x0, y0, (int16_t)(x1 - x0 + 1), 1, color);
+    return;
+  }
+  if (x0 == x1) {
+    if (y0 > y1) { int16_t t = y0; y0 = y1; y1 = t; }
+    fillRect(x0, y0, 1, (int16_t)(y1 - y0 + 1), color);
+    return;
+  }
+
+  // Walk the fastest axis, accumulating runs along the slow one.
+  const bool steep = ((y1 > y0) ? (y1 - y0) : (y0 - y1)) >
+                     ((x1 > x0) ? (x1 - x0) : (x0 - x1));
+  if (steep) {
+    int16_t t = x0; x0 = y0; y0 = t;
+    t = x1; x1 = y1; y1 = t;
+  }
+  if (x0 > x1) {
+    int16_t t = x0; x0 = x1; x1 = t;
+    t = y0; y0 = y1; y1 = t;
+  }
+
+  const int16_t dx = (int16_t)(x1 - x0);
+  const int16_t dy = (int16_t)((y1 > y0) ? (y1 - y0) : (y0 - y1));
+  const int16_t ystep = (y0 < y1) ? 1 : -1;
+
+  int16_t err = (int16_t)(dx / 2);
+  int16_t y = y0;
+  int16_t runX = x0;   // first pixel of the run being accumulated
+  int16_t runY = y0;   // its row, in this (possibly transposed) frame
+
+  for (int16_t x = x0; x <= x1; x++) {
+    if (y != runY) {                        // row changed: flush the pending run
+      if (steep) fillRect(runY, runX, 1, (int16_t)(x - runX), color);
+      else       fillRect(runX, runY, (int16_t)(x - runX), 1, color);
+      runY = y;
+      runX = x;
+    }
+    err -= dy;
+    if (err < 0) {
+      y += ystep;
+      err += dx;
+    }
+  }
+  if (steep) fillRect(runY, runX, 1, (int16_t)(x1 + 1 - runX), color);
+  else       fillRect(runX, runY, (int16_t)(x1 + 1 - runX), 1, color);
+}
+
 // Streams an arbitrary RGB565 pixel buffer into the (x, y, w, h) GRAM window.
 void SSD1963_16bit::writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
   if (w <= 0 || h <= 0 || !data) return;
