@@ -35,13 +35,18 @@ The breakout board provides multiple ways to control the backlight, depending on
 | :--- | :--- | :--- |
 | `LED_A` | a plain MCU GPIO (`P8.1` in the sketches) | on/off with `pinMode()` + `digitalWrite()`; `setBacklight()` has no effect |
 | `Always On` | fixed supply | always lit, no software control |
-| `1963_PWM` | SSD1963 PWM generator (`0xBE`) | `setBacklight(0..255)` sets the brightness |
+| `1963_PWM` | SSD1963 PWM generator (`0xBE`) | `setBacklight(0..255)` sets the brightness, the second argument the PWM frequency |
 
 
 <p align="center">
   <img src="img/backlight_control.jpg" alt="Backlight Control solder jumper with the LED_A, Always On and 1963_PWM positions" width="460">
 </p>
 
+Depending on the LED boost converter fitted on the display breakout board, driving the backlight directly from the SSD1963 PWM output can cause audible coil whine. Because the PWM frequency is `f_PWM = PLL / (256 * PWMF[7:0]) / 256` (~1.53 kHz max at a 100 MHz PLL), even the smallest valid `PWMF` divider keeps the switching well inside the audible band. The divider can be set via the second argument of `setBacklight()` (e.g., `setBacklight(255, 0x16)`).
+
+There are two ways to eliminate the noise:
+- **RC low-pass filter:** Insert an RC filter between the SSD1963 `PWM` pin and the boost converter's `EN`/`DIM` pin, then increase the divider (e.g., `10 kΩ` + `1 µF`, `PWMF = 0x16`). This smooths the signal enough to dim the display without audible noise.
+- **External MCU PWM:** Move the board's backlight jumper to `LED_A` and drive that pin directly from a microcontroller timer with a PWM frequency greater than 20 kHz.
 
 ## Installation
 
@@ -151,7 +156,7 @@ The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`d
 | `void reset()` | Hardware reset only (invalidates the cached window). |
 | `void setRotation(uint8_t r)` | Orientation `0..3` = 0/90/180/270° CW; updates `width()` / `height()`. |
 | `void setMirror(uint8_t m)` | Panel flips `0..3` (X, Y, XY). |
-| `void setBacklight(uint8_t brightness)` | PWM backlight duty (`0`-`255`) through `0xBE`. |
+| `void setBacklight(uint8_t brightness, uint8_t pwmFreqDivider = 0x06)` | PWM backlight duty (`0`-`255`) through `0xBE`; the divider sets `f_PWM = PLL / (256 * PWMF) / 256`. |
 | `void enableDisplay(bool on)` | Panel output on/off; GRAM and PLL state are preserved, useful for tear-free full-screen redraws. |
 | `void invertDisplay(bool i)` | Colour inversion. |
 | `void setAddressMode(uint8_t madctl)` | Raw `0x36` write, for access modes the driver methods do not cover. |

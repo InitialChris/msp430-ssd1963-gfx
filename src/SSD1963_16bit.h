@@ -69,7 +69,8 @@ public:
   void begin(void);
   void reset(void);   
   void setAddressMode(uint8_t madctl);
-  void setBacklight(uint8_t brightness);
+  // brightness 0..255 = duty; pwmFreqDivider = PWMF of 0xBE (f_PWM = PLL/(256*PWMF)/256).
+  void setBacklight(uint8_t brightness, uint8_t pwmFreqDivider = 0x06);
   void enableDisplay(bool on);
 
   /* ----- Adafruit_GFX override ----- */
