@@ -71,12 +71,15 @@ void SSD1963_16bit::reset(void) {
   delay(20);
 }
 
-// Backlight PWM through register 0xBE (0..255).
-void SSD1963_16bit::setBacklight(uint8_t brightness) {
+// Backlight PWM through 0xBE. PWMF sets the frequency:
+// f_PWM = PLL / (256 * PWMF) / 256  (~1.5 kHz max with the 100 MHz PLL).
+void SSD1963_16bit::setBacklight(uint8_t brightness, uint8_t pwmFreqDivider) {
+  if (pwmFreqDivider == 0) pwmFreqDivider = 1;   // PWMF = 0 divides by zero
+
   writeCommand(0xBE);         // set PWM configuration
-  writeData8(0x06);           // PWM frequency divider
-  writeData8(brightness);     // duty cycle
-  writeData8(0x01);           // PWM controlled by host
+  writeData8(pwmFreqDivider); // PWMF[7:0]
+  writeData8(brightness);     // PWM[7:0]: duty = brightness / 256
+  writeData8(0x01);           // PWM from host + enable
   writeData8(0xF0);           // DBC manual brightness
   writeData8(0x00);           // DBC minimum brightness
   writeData8(0x00);           // brightness prescaler
