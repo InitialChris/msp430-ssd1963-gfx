@@ -72,6 +72,8 @@ public:
   // brightness 0..255 = duty; pwmFreqDivider = PWMF of 0xBE (f_PWM = PLL/(256*PWMF)/256).
   void setBacklight(uint8_t brightness, uint8_t pwmFreqDivider = 0x06);
   void enableDisplay(bool on);
+  void sleep(void);
+  void wake(void);
 
   /* ----- Adafruit_GFX override ----- */
   void drawPixel(int16_t x, int16_t y, uint16_t color) SSD1963_OVERRIDE;

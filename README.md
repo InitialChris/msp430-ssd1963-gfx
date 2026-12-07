@@ -158,6 +158,8 @@ The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`d
 | `void setMirror(uint8_t m)` | Panel flips `0..3` (X, Y, XY). |
 | `void setBacklight(uint8_t brightness, uint8_t pwmFreqDivider = 0x06)` | PWM backlight duty (`0`-`255`) through `0xBE`; the divider sets `f_PWM = PLL / (256 * PWMF) / 256`. |
 | `void enableDisplay(bool on)` | Panel output on/off; GRAM and PLL state are preserved, useful for tear-free full-screen redraws. |
+| `void sleep()` | `0x10` enter sleep mode: panel off and controller asleep, bus still usable (wait 5 ms before the next command). |
+| `void wake()` | `0x11` exit sleep mode; the controller also turns the display back on by itself. |
 | `void invertDisplay(bool i)` | Colour inversion. |
 | `void setAddressMode(uint8_t madctl)` | Raw `0x36` write, for access modes the driver methods do not cover. |
 | `void writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Opens the window and streams a row-major RGB565 buffer. |

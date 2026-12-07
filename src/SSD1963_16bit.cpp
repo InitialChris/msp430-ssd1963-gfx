@@ -166,6 +166,21 @@ void SSD1963_16bit::enableDisplay(bool on) {
   writeCommand(on ? 0x29 : 0x28);
 }
 
+// Panel sleep, 0x10: the controller turns the panel off and enters sleep mode.
+// The bus stays usable; the datasheet asks for 5 ms before the next command.
+void SSD1963_16bit::sleep(void) {
+  writeCommand(0x10);
+  delay(5);
+}
+
+// Leave sleep mode, 0x11: it also turns the display on (0x29) by itself, so
+// enableDisplay(true) is not needed. 5 ms before the next command.
+void SSD1963_16bit::wake(void) {
+  writeCommand(0x11);
+  delay(5);
+  windowInvalidate();   // do not assume the window registers survived the sleep
+}
+
 // Open the GRAM write window (or just restart it if it is already open).
 void SSD1963_16bit::setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1,uint16_t y1) {
   // Command parameters are always 8-bit on this controller (datasheet 9.74)
