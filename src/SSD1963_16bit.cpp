@@ -1,6 +1,6 @@
 
 #include "SSD1963_16bit.h"
-#include "SSD1963_16bit_hw.h" // Bus contract
+uint8_t SSD1963Pin::sink;   // scratch target for unconnected pins
 
 // Constructor: width and height are passed to Adafruit_GFX superclass
 SSD1963_16bit::SSD1963_16bit(int16_t w, int16_t h) : Adafruit_GFX(w, h) {
@@ -15,58 +15,83 @@ SSD1963_16bit::SSD1963_16bit(int16_t w, int16_t h) : Adafruit_GFX(w, h) {
 
 /* ---- Level 0 ----*/
 
-// Write a 16-bit value to the bus, with RS high (data) or low (command)
-void SSD1963_16bit::busWrite(uint16_t value, bool rs) {
-  // rs: 1 = Data, 0 = Command
-  if (rs) {
-    SSD1963_RS_DATA(); 
-  } else {
-    SSD1963_RS_COMMAND();
-  }
+// 8080 write cycle: set RS, assert CS#, put the 16 bits on the bus, strobe WR#, release CS#.
+inline void SSD1963_16bit::busWrite(uint16_t value, bool rs) {
 
-   // Every bus cycle is framed by CS#: assert -> data -> WR pulse -> release.
-  SSD1963_CS_LOW();
-  SSD1963_BUS_WRITE(value);
-  SSD1963_WR_STROBE();
-  SSD1963_CS_HIGH();
+  // rs: 1 = Data, 0 = Command
+  rs ? SSD1963_Config.rs.high() : SSD1963_Config.rs.low();
+  SSD1963_Config.cs.low();
+  
+  SSD1963_Config.lo.set((uint8_t)value);
+  SSD1963_Config.hi.set((uint8_t)(value >> 8));
+
+  SSD1963_Config.wr.strobe();
+  SSD1963_Config.cs.high();
 }
+
 
 /* ---- Level 1 ----*/
 
-// Write a command to the controller
+// Write a command to the controller.
 void SSD1963_16bit::writeCommand(uint8_t cmd) {
   // Command are always 8-bit, so the upper byte is zero
-  busWrite((uint16_t)cmd, false);  /* RS = 0, D7..D0 = cmd */
+  busWrite((uint16_t)cmd, false);   /* RS = 0, D7..D0 = cmd */
 }
 
-// Write an 8-bit data value to the controller
+// Write a 16-bit word to the controller.
+void SSD1963_16bit::writeData(uint16_t data) {
+  busWrite(data, true);             /* RS = 1, D15..D0 = data */
+}
+
+
+// Write one byte to the controller.
 void SSD1963_16bit::writeData8(uint8_t data) {
-  // Casting to uint16_t masks the upper byte to 0
-  busWrite((uint16_t)data, true);  /* RS = 1, D7..D0 = 8-bit data */
+  writeData((uint16_t)data);
 }
 
-// Write a 16-bit data value to the controller
-void SSD1963_16bit::writeData16(uint16_t data) {
-  busWrite(data, true);            /* RS = 1, D15..D0 = 16-bit data */
-}
+
 
 
 /* ---- Level 2 ----*/
 
 // Init sequence. Call once from setup().
-void SSD1963_16bit::begin(void) {
-  SSD1963_BUS_INIT();
-  SSD1963_CTRL_INIT();
+bool SSD1963_16bit::begin(void) {
+  // RS and WR have no usable default: without them the panel cannot be driven.
+  if (!SSD1963_Config.rs.connected() || !SSD1963_Config.wr.connected()) return false;
+
+  // A control pin on a data port would be overwritten by every bus cycle.
+  const volatile uint8_t *dataLo = SSD1963_Config.lo.out;
+  const volatile uint8_t *dataHi = SSD1963_Config.hi.out;
+  const SSD1963Pin *ctrl[5] = { &SSD1963_Config.rs, &SSD1963_Config.wr,
+                                &SSD1963_Config.cs, &SSD1963_Config.rst,
+                                &SSD1963_Config.rd };
+  for (uint8_t i = 0; i < 5; i++) {
+    if (ctrl[i]->out == dataLo || ctrl[i]->out == dataHi) return false;
+  }
+  if (dataLo == dataHi) return false;   // the two halves must be different ports
+
+  // Control lines gpio setup:
+  SSD1963_Config.rs.output();  SSD1963_Config.rs.high();  // RS High
+  SSD1963_Config.wr.output();  SSD1963_Config.wr.high();  // WR# High
+  SSD1963_Config.cs.output();  SSD1963_Config.cs.high();  // CS# High
+  SSD1963_Config.rd.output();  SSD1963_Config.rd.high();  // RD# High
+  SSD1963_Config.rst.output(); SSD1963_Config.rst.high(); // RST# High
+
+  // Data bus as outputs, low:
+  SSD1963_Config.lo.output(); 
+  SSD1963_Config.hi.output();
+
   reset();
   initController();
+  return true;
 }
 
 // Hardware reset
 void SSD1963_16bit::reset(void) {
   // RST is active low. Datasheet asks >= 5 ms low before release;
-  SSD1963_RST_LOW();
+  SSD1963_Config.rst.low();
   delay(10);
-  SSD1963_RST_HIGH();
+  SSD1963_Config.rst.high();
   windowInvalidate();   // hardware reset restores 0x2A/0x2B to POR
   delay(20);
 }
@@ -116,16 +141,16 @@ void SSD1963_16bit::initController(void) {
   writeData8(0xA3);   // LCDC_FPR[7:0]
 
   // Set TFT panel mode and panel size (in pixels - 1). The SSD1963 panel size
-  // registers describe the physical panel, so they must come from WIDTH/HEIGHT
+  // registers describe the physical panel, so they must come from SSD1963_Config.width/SSD1963_Config.height
   // and not from _width/_height, which are swapped by setRotation() (calling
   // setRotation() before begin() would otherwise program 271x479 here).
   writeCommand(0xB0);
   writeData8(0x20);   // TFT, 24-bit RGB
   writeData8(0x00);
-  writeData8((uint8_t)((WIDTH - 1) >> 8));
-  writeData8((uint8_t)((WIDTH - 1) & 0xFF));
-  writeData8((uint8_t)((HEIGHT - 1) >> 8));
-  writeData8((uint8_t)((HEIGHT - 1) & 0xFF));
+  writeData8((uint8_t)((SSD1963_Config.width - 1) >> 8));
+  writeData8((uint8_t)((SSD1963_Config.width - 1) & 0xFF));
+  writeData8((uint8_t)((SSD1963_Config.height - 1) >> 8));
+  writeData8((uint8_t)((SSD1963_Config.height - 1) & 0xFF));
   writeData8(0x00);
 
   // Set HSYNC: HT 525, HPS 43, HPW 40, LPS 2  (consistent with 480 columns: 43 = 40 + 3 back porch, 525 = 43 + 480 + 2 front porch)
@@ -260,12 +285,12 @@ void SSD1963_16bit::setRotation(uint8_t r) {
   switch (rotation) {
   case 1:
   case 3:
-    _width = HEIGHT;
-    _height = WIDTH;
+    _width = SSD1963_Config.height;
+    _height = SSD1963_Config.width;
     break;
   default:
-    _width = WIDTH;
-    _height = HEIGHT;
+    _width = SSD1963_Config.width;
+    _height = SSD1963_Config.height;
     break;
   }
 
@@ -284,6 +309,26 @@ void SSD1963_16bit::invertDisplay(bool i) {
   writeCommand(i ? 0x21 : 0x20);
 }
 
+// Recompute 0x36 from Adafruit_GFX::rotation and _mirror and send it.
+void SSD1963_16bit::_applyMadctl() {
+  uint8_t val = SSD1963_MADCTL_ROT[rotation];
+  const uint8_t m = static_cast<uint8_t>(_mirror);
+
+  // In portrait (rotation 1 or 3), X and Y axes are swapped relative to the panel
+  const uint8_t flipX = (rotation & 0x01) ? 0x02 : 0x01; // Top <-> Bottom
+  const uint8_t flipY = (rotation & 0x01) ? 0x01 : 0x02; // Left <-> Right
+
+  if (m & static_cast<uint8_t>(SSD1963_Mirror::MIRROR_X)) {
+    val ^= flipX;
+  }
+  if (m & static_cast<uint8_t>(SSD1963_Mirror::MIRROR_Y)) {
+    val ^= flipY;
+  }
+
+  setAddressMode(val);
+}
+
+
 // --------------------------------------------------------------------------
 // Streaming helpers
 // --------------------------------------------------------------------------
@@ -297,22 +342,13 @@ void SSD1963_16bit::fillRectRaw(int16_t x, int16_t y, int16_t w, int16_t h, uint
 
   uint32_t n = (uint32_t)w * (uint32_t)h;
 
-  SSD1963_RS_DATA();
-  SSD1963_CS_LOW();      // keep CS# low for the whole stream: one edge, not one per pixel
-  SSD1963_BUS_WRITE(color);
+  SSD1963_Config.rs.high();
+  SSD1963_Config.cs.low();      // keep CS# low for the whole stream: one edge, not one per pixel
+  busData(color);
 
-#ifdef SSD1963_STREAM_SOLID
-  // Board-supplied fast path: it knows its own ports and can write the WR line
-  // from pre-computed shadow bytes instead of read-modify-writing PxOUT.
-  SSD1963_STREAM_SOLID(n);
-#else
-  // Generic path: one WR strobe per pixel.
-  while (n--) {
-    SSD1963_WR_STROBE();
-  }
-#endif
+  streamSolid(n);
 
-  SSD1963_CS_HIGH();
+  SSD1963_Config.cs.high();
   // No invalidation: the window bounds are still loaded, so the next identical
   // fill only needs 0x2C to restart at (SC, SP).
 }
@@ -321,13 +357,13 @@ void SSD1963_16bit::fillRectRaw(int16_t x, int16_t y, int16_t w, int16_t h, uint
 void SSD1963_16bit::pushColors(const uint16_t *data, uint32_t n) {
   if (!data || !n) return;
 
-  SSD1963_RS_DATA();
-  SSD1963_CS_LOW();
+  SSD1963_Config.rs.high();
+  SSD1963_Config.cs.low();
   while (n--) {
-    SSD1963_BUS_WRITE(*data++);
-    SSD1963_WR_STROBE();
+    busData(*data++);
+    SSD1963_Config.wr.strobe();
   }
-  SSD1963_CS_HIGH();
+  SSD1963_Config.cs.high();
   // The window is deliberately left cached and the address pointer at the end of
   // the window, so a following fill of the same rectangle restarts it with 0x2C.
 }
@@ -338,17 +374,17 @@ void SSD1963_16bit::pushColors(const uint16_t *data, int16_t w, int16_t h) {
 
   if (rotation & 0x01) {
     // Portrait: GRAM scans logical Y first, so stream column by column.
-    SSD1963_RS_DATA();
-    SSD1963_CS_LOW();
+    SSD1963_Config.rs.high();
+    SSD1963_Config.cs.low();
     for (int16_t col = 0; col < w; col++) {
       const uint16_t *p = data + col;
       for (int16_t row = 0; row < h; row++) {
-        SSD1963_BUS_WRITE(*p);
-        SSD1963_WR_STROBE();
+        busData(*p);
+        SSD1963_Config.wr.strobe();
         p += w;
       }
     }
-    SSD1963_CS_HIGH();
+    SSD1963_Config.cs.high();
   } else {
     pushColors(data, (uint32_t)w * (uint32_t)h);
   }
@@ -363,7 +399,7 @@ void SSD1963_16bit::drawPixel(int16_t x, int16_t y, uint16_t color) {
   if (x < 0 || y < 0 || x >= _width || y >= _height) return;
 
   setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)x, (uint16_t)y);
-  writeData16(color);
+  writeData(color);
 }
 
 
@@ -525,8 +561,8 @@ void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, u
   setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)(x + w - 1),
                 (uint16_t)(y + h - 1));
 
-  SSD1963_RS_DATA();
-  SSD1963_CS_LOW();
+  SSD1963_Config.rs.high();
+  SSD1963_Config.cs.low();
 
   uint8_t g[5];
   for (uint8_t i = 0; i < 5; i++) g[i] = Adafruit_GFX::glyphColumn((uint8_t)c, i);
@@ -544,9 +580,9 @@ void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, u
           if (!cur_valid || px != cur) {
             cur = px;
             cur_valid = true;
-            SSD1963_BUS_WRITE(cur);
+            busData(cur);
           }
-          SSD1963_WR_STROBE();
+          SSD1963_Config.wr.strobe();
         }
       }
     } else {
@@ -558,10 +594,10 @@ void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, u
             if (!cur_valid || px != cur) {
               cur = px;
               cur_valid = true;
-              SSD1963_BUS_WRITE(cur);
+              busData(cur);
             }
             for (uint8_t yy = 0; yy < size_y; yy++) {
-              SSD1963_WR_STROBE();
+              SSD1963_Config.wr.strobe();
             }
           }
         }
@@ -577,9 +613,9 @@ void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, u
           if (!cur_valid || px != cur) {
             cur = px;
             cur_valid = true;
-            SSD1963_BUS_WRITE(cur);
+            busData(cur);
           }
-          SSD1963_WR_STROBE();
+          SSD1963_Config.wr.strobe();
         }
       }
     } else {
@@ -595,10 +631,10 @@ void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, u
             if (!cur_valid || px != cur) {
               cur = px;
               cur_valid = true;
-              SSD1963_BUS_WRITE(cur);
+              busData(cur);
             }
             for (uint8_t xx = 0; xx < size_x; xx++) {
-              SSD1963_WR_STROBE();
+              SSD1963_Config.wr.strobe();
             }
           }
         }
@@ -606,24 +642,33 @@ void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, u
     }
   }
 
-  SSD1963_CS_HIGH();
+  SSD1963_Config.cs.high();
   // Window deliberately left cached: the bounds are still loaded in the controller.
 }
 
-void SSD1963_16bit::_applyMadctl() {
-  uint8_t val = SSD1963_MADCTL_ROT[rotation];
-  const uint8_t m = static_cast<uint8_t>(_mirror);
+// Solid fill: the colour is put on the bus once, then only WR is toggled. The WR
+// port and mask are read once here, so the inner loop never touches the object.
+void SSD1963_16bit::streamSolid(uint32_t n) {
+  volatile uint8_t *wp = SSD1963_Config.wr.out;
+  const uint8_t wm = SSD1963_Config.wr.mask;
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
 
-  // In portrait (rotation 1 or 3), X and Y axes are swapped relative to the panel
-  const uint8_t flipX = (rotation & 0x01) ? 0x02 : 0x01; // Top <-> Bottom
-  const uint8_t flipY = (rotation & 0x01) ? 0x01 : 0x02; // Left <-> Right
-
-  if (m & static_cast<uint8_t>(SSD1963_Mirror::MIRROR_X)) {
-    val ^= flipX;
+  uint32_t left = n;
+  while (left) {
+    uint16_t chunk = (left > 0xFFFFUL) ? 0xFFFF : (uint16_t)left;
+    left -= chunk;
+    while (chunk >= 8) {
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      chunk -= 8;
+    }
+    while (chunk--) {
+      *wp = w0;
+      *wp = w1;
+    }
   }
-  if (m & static_cast<uint8_t>(SSD1963_Mirror::MIRROR_Y)) {
-    val ^= flipY;
-  }
-
-  setAddressMode(val);
 }
+
