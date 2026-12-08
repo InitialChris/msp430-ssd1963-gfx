@@ -29,6 +29,29 @@ inline void SSD1963_16bit::busWrite(uint16_t value, bool rs) {
   SSD1963_Config.cs.high();
 }
 
+// 8080 read cycle: assert RS, set data ports as inputs, assert CS# and RD#, read the 16 bits, release RD# and CS#, restore data ports as outputs.
+uint16_t SSD1963_16bit::busRead(void) {
+  SSD1963_Config.rs.high();          // every readable register answers as data
+
+  SSD1963_Config.lo.input();
+  SSD1963_Config.hi.input();
+
+  SSD1963_Config.cs.low();
+  SSD1963_Config.rd.low();
+  // tPWCSL/tACC are <= 35 ns typical: the store that just ran covers them at
+  // any CPU clock this driver is used with, so no delay loop is needed.
+
+  uint8_t lo = SSD1963_Config.lo.read();
+  uint8_t hi = SSD1963_Config.hi.read();
+
+  SSD1963_Config.rd.high();          // tPWCSH = 80 ns: the next store covers it
+  SSD1963_Config.cs.high();
+
+  SSD1963_Config.lo.output();
+  SSD1963_Config.hi.output();
+
+  return (uint16_t)lo | ((uint16_t)hi << 8);
+}
 
 /* ---- Level 1 ----*/
 
@@ -43,12 +66,20 @@ void SSD1963_16bit::writeData(uint16_t data) {
   busWrite(data, true);             /* RS = 1, D15..D0 = data */
 }
 
+// Read one 16-bit word back from the controller.
+uint16_t SSD1963_16bit::readData(void) {
+  return busRead();
+}
 
 // Write one byte to the controller.
 void SSD1963_16bit::writeData8(uint8_t data) {
   writeData((uint16_t)data);
 }
 
+// Read one byte back from the controller.
+uint8_t SSD1963_16bit::readData8(void) {
+  return (uint8_t)readData();
+}
 
 
 

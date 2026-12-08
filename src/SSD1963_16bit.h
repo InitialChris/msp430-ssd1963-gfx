@@ -120,6 +120,8 @@ protected:
   // L0: bus-level
   void busWrite(uint16_t value, bool rs) SSD1963_INLINE;
 
+  uint16_t busRead(void);
+
   void busData(uint16_t v) const SSD1963_INLINE {
     *SSD1963_Config.lo.out = (uint8_t)v;
     *SSD1963_Config.hi.out = (uint8_t)(v >> 8);
@@ -130,6 +132,9 @@ protected:
 
   void writeData(uint16_t data);
   void writeData8(uint8_t data);
+
+  uint16_t readData(void);
+  uint8_t  readData8(void);
 
   // L2: controller-level
   void initController(void);
