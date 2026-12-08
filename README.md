@@ -8,34 +8,49 @@ Targets the legacy MSP430/Energia GCC 4.6 toolchain.
   <img src="img/overview.jpg" alt="SSD1963 16-bit parallel TFT running the Hello_World demo on an MSP430F5529" width="640">
 </p>
 
-## Features
+## Index
 
-- **Zero-overhead pin access:** pins and ports are resolved by the preprocessor from tuple literals — no lookup tables, no `digitalWrite()`.
-- **Any 16-bit wiring:** contiguous two-port bus (`LCD_DATA_LO/HI_PORT`) or an arbitrary split/unaligned bus (`SSD1963_BUS_WRITE`).
-- **One address window per primitive:** every fill, line and glyph is streamed as a single GRAM write instead of one window per pixel.
-- **Accelerated text:** the whole 6×8 (×scale) glyph cell is written in one window — about 22× faster than the `Adafruit_GFX` pixel loop, in all four rotations.
-- **Window cache:** when the same window is opened twice in a row, only `0x2C` is sent instead of the full `0x2A`/`0x2B`/`0x2C` set.
-- **Hardware rotation & mirroring:** 0/90/180/270° plus X/Y flips (`0x36`), panel on/off, PWM backlight.
-- **Full `Adafruit_GFX` API:** all primitives plus `GFXfont` custom fonts (glyphs fall back to the generic path).
-- **C++98-clean:** no `-std=` flag and no C++11 construct in the headers, so it builds with the plain Energia/GCC 4.6 defaults.
+- [Features](#features)
+- [Hardware notes](#hardware-notes)
+  - [Backlight control](#backlight-control)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Quick Start](#quick-start)
+- [API Reference](#api-reference)
+- [Footprint](#footprint)
+- [Examples](#examples)
+- [Known Limitations](#known-limitations)
+- [License](#license)
+
+## Features
+- **Full `Adafruit_GFX` API:** Supports all standard drawing primitives as well as custom `GFXfont` fonts (custom glyphs fall back to the generic rendering path).
+- **Direct port I/O:** Pins and ports are resolved at compile time via a `static const` configuration struct, completely bypassing `digitalWrite()` overhead.
+- **Hardware rotation & mirroring:** Supports 0°/90°/180°/270° rotation along with independent X/Y axis mirroring.
+- **SSD1963 display controls:** Built-in support for sleep/wake, color inversion, and display on/off commands.
+- **Backlight control:** Adjust display brightness directly through the SSD1963 PWM controller.
+- **Accelerated text rendering:** Up to 22x faster than the default `Adafruit_GFX` implementation *(see note below)*.
+- **Address window caching:** Reopening the same address window consecutively sends only the memory write command instead of three commands.
+- **C++98-compatible:** Builds cleanly with the default Energia / GCC 4.6 compiler settings without requiring extra flags.
+
+> **Note:** Accelerated text rendering applies only to the built-in 5×7 Adafruit font when drawn with a solid background color (optimization contributed by DeepSeek).
 
 ## Hardware notes
 
 The controller init sequence in `initController()` **is tuned for a 480×272 panel** (10 MHz crystal,
-PLL 100 MHz, pixel clock ≈ 9.01 MHz, HSYNC/VSYNC porch values, backlight PWM). `SSD1963_WIDTH` and
-`SSD1963_HEIGHT` only change the geometry the driver draws into: a panel with different timings needs
-those register values edited. Register references below are from the
+PLL 100 MHz, pixel clock ≈ 9.01 MHz, HSYNC/VSYNC porch values, backlight PWM). The `width` and
+`height` fields of `SSD1963_Config` only change the geometry the driver draws into: a panel with
+different timings needs those register values edited. See more details on
 [SSD1963 datasheet (Rev 1.1)](https://www.hpinfotech.ro/SSD1963.pdf).
 
 ### Backlight control
 
 The breakout board provides multiple ways to control the backlight, depending on the position of the 0-ohm jumper resistor:
 
-| Jumper | Backlight source | In software |
+| Jumper | Backlight source | Note |
 | :--- | :--- | :--- |
-| `LED_A` | a plain MCU GPIO (`P8.1` in the sketches) | on/off with `pinMode()` + `digitalWrite()`; `setBacklight()` has no effect |
-| `Always On` | fixed supply | always lit, no software control |
-| `1963_PWM` | SSD1963 PWM generator (`0xBE`) | `setBacklight(0..255)` sets the brightness, the second argument the PWM frequency |
+| `LED_A` | MCU GPIO/Timer | `setBacklight()` has no effect |
+| `Always On` | fixed supply | no software control |
+| `1963_PWM` | SSD1963 PWM generator | `setBacklight(0..255)` sets the brightness, a second argument can be passed to prescale the PWM frequency |
 
 
 <p align="center">
@@ -44,7 +59,7 @@ The breakout board provides multiple ways to control the backlight, depending on
 
 Depending on the LED boost converter fitted on the display breakout board, driving the backlight directly from the SSD1963 PWM output can cause audible coil whine. Because the PWM frequency is `f_PWM = PLL / (256 * PWMF[7:0]) / 256` (~1.53 kHz max at a 100 MHz PLL), even the smallest valid `PWMF` divider keeps the switching well inside the audible band. The divider can be set via the second argument of `setBacklight()` (e.g., `setBacklight(255, 0x16)`).
 
-There are two ways to eliminate the noise:
+Two possible ways to address this:
 - **RC low-pass filter:** Insert an RC filter between the SSD1963 `PWM` pin and the boost converter's `EN`/`DIM` pin, then increase the divider (e.g., `10 kΩ` + `1 µF`, `PWMF = 0x16`). This smooths the signal enough to dim the display without audible noise.
 - **External MCU PWM:** Move the board's backlight jumper to `LED_A` and drive that pin directly from a microcontroller timer with a PWM frequency greater than 20 kHz.
 
@@ -61,75 +76,51 @@ build_flags =
   -Iinclude
 ```
 
+> **Note:** `-Iinclude` is necessary because the driver includes `SSD1963_Config.h` by name from its own compilation unit, which does not inherit the project's `include/` folder.
+
 The [`Adafruit-GFX-MSP430`](https://github.com/InitialChris/Adafruit-GFX-MSP430) fork is required since the official Adafruit GFX library needs C++11 features and headers that the legacy `msp430-gcc` toolchain does not provide.
 
 ## Configuration
 
-Hardware pin definitions are kept out of the driver: create an `SSD1963_defs.h` in your project's
-`include/` folder (see [`bus_examples/`](bus_examples/) for ready-to-use templates).
+To balance flexibility with zero runtime overhead, pin mappings are defined using a compile-time constant struct.
 
-### 1. Display and control pins
+Create an `SSD1963_Config.h` in your project's `include/` folder  and define your hardware pinout (see [`SSD1963_Config.h`](example/msp430f5529_Hello_World/include/SSD1963_Config.h) as an example):
 
-On MSP430 a control pin is a 4-tuple `(DIR, SEL, OUT, MASK)`, e.g. `(P2DIR, P2SEL, P2OUT, BIT0)`.
-Optional pins can be left undefined when they are tied to their inactive level.
+```cpp
+#ifndef SSD1963_CONFIG_H
+#define SSD1963_CONFIG_H
 
-| Macro | Format (MSP430) | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `LCD_RS_PIN` | `(DIR, SEL, OUT, MASK)` | **Yes** | Register Select (`LOW` = command, `HIGH` = data). |
-| `LCD_WR_PIN` | `(DIR, SEL, OUT, MASK)` | **Yes** | Write strobe. |
-| `LCD_CS_PIN` | `(DIR, SEL, OUT, MASK)` | No | Chip select, active low; assume tied to `GND` if omitted. |
-| `LCD_RD_PIN` | `(DIR, SEL, OUT, MASK)` | No | Read strobe, active low; assume tied to `VCC` if omitted (readback is not implemented). |
-| `LCD_RST_PIN` | `(DIR, SEL, OUT, MASK)` | No | Hardware reset, active low; if omitted only the software reset `0x01` is issued. |
+#include "SSD1963_hw.h"
 
-### 2. 16-bit data bus
+// Replace Px, x, width, and height with your hardware values
+static const SSD1963Config SSD1963_Config = {
+  SSD1963_PIN(Px, x),   // RS   (register select: 0 = command, 1 = data)
+  SSD1963_PIN(Px, x),   // WR   (write strobe, active low)
+  SSD1963_PIN(Px, x),   // CS   (chip select, active low)
+  SSD1963_PIN(Px, x),   // RST  (reset, active low)
+  SSD1963_PIN(Px, x),   // RD   (read strobe, active low)
+  SSD1963_PORT(Px),     // D0..D7
+  SSD1963_PORT(Px),     // D8..D15
+  width, height         // Native panel resolution
+};
 
-**Option A — contiguous two-port bus (recommended).** `DB0..DB7` on one full 8-bit port, `DB8..DB15`
-on another, both as 3-tuples `(DIR, SEL, OUT)`:
+#endif /* SSD1963_CONFIG_H */
+```
 
-| Macro | Format (MSP430) | Description |
-| :--- | :--- | :--- |
-| `LCD_DATA_LO_PORT` | `(DIR, SEL, OUT)` | Port driving `DB0..DB7`. |
-| `LCD_DATA_HI_PORT` | `(DIR, SEL, OUT)` | Port driving `DB8..DB15`. |
+- Optional control lines (`CS`, `RST`, and `RD`) can be set to `SSD1963_NONE` if hardwired to a fixed logic level (`CS` tied low; `RST` and `RD` tied high).
 
-**Option B — split / arbitrary bus.** Omit both `LCD_DATA_*_PORT` macros and define these in
-`SSD1963_defs.h` (see [`msp_ssd1963_unaligned_defs.h`](bus_examples/msp_ssd1963_unaligned_defs.h)):
-
-| Macro | Description |
-| :--- | :--- |
-| `SSD1963_BUS_INIT()` | Configures all 16 data GPIOs as digital outputs. |
-| `SSD1963_BUS_WRITE(val)` | Maps the 16-bit RGB565 word `val` onto the data pins. |
-
-### 3. Architecture support and porting
-
-[`SSD1963_16bit_hw.h`](src/SSD1963_16bit_hw.h) ships register macros for **MSP430**.
-> [!Note]
-> The **AVR** macros are implemented but not yet verified on physical hardware.
-
-
-To target another MCU family, define `SSD1963_AVAILABLE` plus these low-level primitives before
-including the driver:
-
-| Macro | Description |
-| :--- | :--- |
-| `SSD1963_PIN_INIT_OUT(pin)` | Configures one control pin as a digital output. |
-| `SSD1963_PIN_HIGH(pin)` / `SSD1963_PIN_LOW(pin)` | Drives one control pin. |
-| `SSD1963_PORT_INIT_OUT(port, mask)` | Configures an 8-bit data port (Required for Option A). |
-| `SSD1963_PORT_WRITE(port, val)` | Writes an 8-bit data port (Required for Option A). |
-
-Optionally define `_SSD_WR_OUT_REG()` and `_SSD_WR_MASK_VAL()` (the write-strobe port register and
-its bit mask) to enable the unrolled `SSD1963_STREAM_SOLID` solid-fill fast path; without them the
-driver uses the generic one-strobe-per-pixel loop.
+> **Note:** The lower 8 bits (`D0..D7`) and upper 8 bits (`D8..D15`) of the data bus must each map to a single, contiguous 8-bit port (the two ports do not need to be adjacent).
 
 ## Quick Start
 
 ```cpp
 #include <Arduino.h>
-#include "SSD1963_16bit.h"   // SSD1963_defs.h must be reachable (-Iinclude)
+#include "SSD1963_16bit.h"   // SSD1963_Config.h must be reachable (-Iinclude)
 
 SSD1963_16bit tft;
 
 void setup() {
-  tft.begin();             // PLL, panel timings, RGB565, backlight off, display on
+  tft.begin();             // false if the wiring is unusable; PLL, timings, RGB565, display on
   tft.setRotation(0);      // 0..3, or SSD1963_Rotation::DEG_90
   tft.fillScreen(0x0000);  // GRAM is NOT cleared by begin(): paint before lighting up
   tft.setBacklight(255);   // begin() leaves the backlight off to hide GRAM noise
@@ -144,35 +135,38 @@ void loop() {
 }
 ```
 
-## API reference
 
-The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`drawPixel`, `fillRect`,
-`drawLine`, `drawBitmap`, `print`, `setFont`, ...) is available. Hardware-specific entry points:
+## API Reference
+
+The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`drawPixel`, `fillRect`, `drawLine`, `drawBitmap`, `print`, `setFont`, ...) is available. Hardware-specific entry points:
 
 | Method | Description |
 | :--- | :--- |
-| `SSD1963_16bit(w = SSD1963_WIDTH, h = SSD1963_HEIGHT)` | Constructor; no hardware access until `begin()`. |
-| `void begin()` | GPIO init, hardware + software reset, PLL 100 MHz, panel timings, RGB565 interface, backlight off, rotation 0, mirror off, display on. Does **not** clear GRAM. |
-| `void reset()` | Hardware reset only (invalidates the cached window). |
-| `void setRotation(uint8_t r)` | Orientation `0..3` = 0/90/180/270° CW; updates `width()` / `height()`. |
-| `void setMirror(uint8_t m)` | Panel flips `0..3` (X, Y, XY). |
-| `void setBacklight(uint8_t brightness, uint8_t pwmFreqDivider = 0x06)` | PWM backlight duty (`0`-`255`) through `0xBE`; the divider sets `f_PWM = PLL / (256 * PWMF) / 256`. |
-| `void enableDisplay(bool on)` | Panel output on/off; GRAM and PLL state are preserved, useful for tear-free full-screen redraws. |
-| `void sleep()` | `0x10` enter sleep mode: panel off and controller asleep, bus still usable (wait 5 ms before the next command). |
-| `void wake()` | `0x11` exit sleep mode; the controller also turns the display back on by itself. |
-| `void invertDisplay(bool i)` | Colour inversion. |
-| `void setAddressMode(uint8_t madctl)` | Raw `0x36` write, for access modes the driver methods do not cover. |
-| `void writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Opens the window and streams a row-major RGB565 buffer. |
-| `void pushColors(const uint16_t *data, uint32_t n)` | Streams `n` pixels into the currently open window (leaves it open). |
-| `void pushColors(const uint16_t *data, int16_t w, int16_t h)` | Same, but reorders a `w × h` buffer for 90°/270° orientation. |
+| `SSD1963_16bit()` | Constructor. |
+| `bool begin()` | Initialize the driver and controller. Returns `false` when the wiring cannot work (RS or WR not connected, a control pin sitting on a data port, both bus halves on the same port); the hardware is not touched in that case. Does **not** clear GRAM. |
+| `void reset()` | Perform a hardware/software reset of the controller and invalidate the cached address window. |
+| `void setRotation(SSD1963_Rotation)` | Set orientation (`DEG_0`, `DEG_90`, `DEG_180`, or `DEG_270`; updates `width()` and `height()`). |
+| `void setMirror(SSD1963_Mirror)` | Set axis mirroring (`NONE`, `MIRROR_X`, `MIRROR_Y`, or `MIRROR_XY`). |
+| `void setBacklight(uint8_t brightness, uint8_t prescaler)` | Set PWM backlight duty (`0`–`255`) and prescaler (optional)|
+| `void enableDisplay(bool)` | Turn panel output on or off while preserving GRAM and PLL state (useful for tear-free full-screen redraws). |
+| `void sleep()` | Enter sleep mode (panel off, controller asleep, bus still active; wait 5 ms before issuing the next command). |
+| `void wake()` | Exit sleep mode (the controller automatically turns the display output back on). |
+| `void invertDisplay(bool)` | Enable or disable hardware color inversion. |
+| `void setAddressMode(uint8_t)` | Write raw `0x36` (`MADCTL`) register bits for address modes not covered by `setRotation()` / `setMirror()`. |
+| `void writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Open an address window and stream a row-major RGB565 pixel buffer. |
+| `void pushColors(const uint16_t *data, uint32_t n)` | Stream `n` RGB565 pixels into the currently open address window (leaves the window open). |
+| `void pushColors(const uint16_t *data, int16_t w, int16_t h)` | Same as above, but reorders a `w × h` buffer when oriented at 90° or 270°. |
+
+
 
 ## Footprint
 
-On an MSP430F5529 with 16-bit split bus:
+Measured on an MSP430F5529 with Energia / GCC 4.6 at `-Os`:
 
 | | |
 | :--- | :--- |
-| Driver code in the linked firmware | ~2.9 kB flash |
+| Driver code, with every method linked (`SSD1963_16bit.cpp`) | 3.6 kB flash |
+| Wiring (`SSD1963_Config`, constant-initialised) | 70 bytes flash |
 | RAM per instance (`sizeof(SSD1963_16bit)`) | 44 bytes |
 
 
@@ -180,15 +174,15 @@ On an MSP430F5529 with 16-bit split bus:
 
 | Sketch | What it shows |
 | :--- | :--- |
-| [`examples/msp430f5529_Hello_World`](examples/msp430f5529_Hello_World) | Feature tour: solid fills, tearing-free transitions, colour bars, primitives, text scaling, rotation/mirroring matrix, bouncing box. |
-| [`examples/msp430f5529_Rotation_Test`](examples/msp430f5529_Rotation_Test) | Test rotation and mirroring. |
+| [`example/msp430f5529_Hello_World`](example/msp430f5529_Hello_World) | Feature tour: solid fills, tearing-free transitions, colour bars, primitives, text scaling, rotation/mirroring matrix, bouncing box. |
+| [`example/msp430f5529_Rotation_Test`](example/msp430f5529_Rotation_Test) | Test rotation and mirroring. |
 
-## Known limitations
 
-- **Write-only bus:** `RD#` readback is not implemented, so there is no pixel readback and no bus direction switching. Transparent text (`bg == color`) therefore falls back to the generic `Adafruit_GFX` path.
-- **No V-sync / tearing control:** the `TE` (tearing effect) output is not monitored and there is no double buffering. For full-screen transitions, blank the panel with `enableDisplay(false)` while redrawing.
-- **480×272 timing set only:** see *Hardware notes* above.
-- **AVR target untested:** the `__AVR__` macros compile but have not been verified on hardware.
+## Known Limitations
+
+- **No GRAM readback in graphics primitives:** the 8080 read cycle exists as protected primitives (`busRead()`, `readData()`, `readData8()`), but nothing in the driver uses them yet and they are not part of the public API: the drawing routines are write-only.
+- **No V-sync / tearing control:** The `TE` (tearing effect) output is not monitored and there is no double buffering. For full-screen transitions, blank the panel with `enableDisplay(false)` while redrawing.
+- **Single panel instance:** Relying on a single global `static const` configuration struct restricts the driver to one display instance per build. This can be avoided by refactoring the pin configuration to use C++ templates.
 
 ## License
 
