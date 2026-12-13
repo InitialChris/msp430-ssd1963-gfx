@@ -31,8 +31,8 @@
   "headers": "SSD1963_16bit.h",
   "dependencies": [
     {
-      "name": "Adafruit GFX MSP430",
-      "version": "https://github.com/InitialChris/Adafruit-GFX-MSP430"
+      "name": "MSP430 - Adafruit GFX",
+      "version": "https://github.com/InitialChris/msp430-Adafruit-GFX"
     }
   ],
   "build": {
