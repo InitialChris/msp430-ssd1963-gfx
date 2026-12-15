@@ -100,6 +100,7 @@ void SSD1963_16bit::writeData8(uint8_t data) {
 }
 
 // Cycle the WR# pin n times.
+// Caller must have set RS high already: w0/w1 are whole port writes.
 void SSD1963_16bit::writeBurst(uint32_t n) {
   // The WR# port and mask are read once.
   volatile uint8_t *wp = SSD1963_Config.wr.out;
@@ -271,11 +272,15 @@ void SSD1963_16bit::pushColors(const uint16_t *data, uint32_t n) {
   volatile uint8_t *const hp = SSD1963_Config.hi.out;
   volatile uint8_t *const wp = SSD1963_Config.wr.out;
   const uint8_t wm = SSD1963_Config.wr.mask;
-  const uint8_t w0 = (uint8_t)(*wp & ~wm);
-  const uint8_t w1 = (uint8_t)(w0 | wm);
 
+  // w0/w1 are whole port writes, so they must be sampled after rs.high(): with
+  // a shared bus (RS and WR on one port) sampling them first sent every pixel
+  // as a command.
   SSD1963_Config.rs.high();
   SSD1963_Config.cs.low();
+
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
 
   // Chunked so the inner counter stays 16 bit: a 32-bit decrement would cost
   // two extra cycles on every pixel.
@@ -316,11 +321,13 @@ void SSD1963_16bit::pushColors(const uint16_t *data, int16_t w, int16_t h) {
   volatile uint8_t *const hp = SSD1963_Config.hi.out;
   volatile uint8_t *const wp = SSD1963_Config.wr.out;
   const uint8_t wm = SSD1963_Config.wr.mask;
-  const uint8_t w0 = (uint8_t)(*wp & ~wm);
-  const uint8_t w1 = (uint8_t)(w0 | wm);
 
+  // Same order as pushColors(data, n): RS first, then sample the strobe levels.
   SSD1963_Config.rs.high();
   SSD1963_Config.cs.low();
+
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
 
   for (int16_t col = 0; col < w; col++) {
     const uint16_t *p = data + col;
