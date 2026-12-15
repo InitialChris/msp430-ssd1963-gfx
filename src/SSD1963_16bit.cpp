@@ -1,27 +1,37 @@
+// SSD1963_16bit.cpp
+// Per pixel path of SSD1963_16bit: bus, GRAM window, streaming, GFX primitives.
 
 #include "SSD1963_16bit.h"
+
 uint8_t SSD1963Pin::sink;   // scratch target for unconnected pins
 
-// Constructor: width and height are passed to Adafruit_GFX superclass
 SSD1963_16bit::SSD1963_16bit(int16_t w, int16_t h) : Adafruit_GFX(w, h) {
-  // No window cached yet: the first setAddrWindow() sends 0x2A/0x2B/0x2C.
+
   _winX0 = 0xFFFF;   // 0xFFFF can never be a real column start: "invalid"
   _winY0 = 0;
   _winX1 = 0;
   _winY1 = 0;
 
+  _page = 0;
+  _shownPage = 0;
+  _pageOffsetY = 0;
+
   _mirror = 0;
+  _brightness = 0;
+  _pwmFreqDivider = 0x06; 
+
+  _madctl.raw = 0x00;
 }
 
-/* ---- Level 0 ----*/
+// --------------------------------------------------------------------------
+// Bus layer
+// --------------------------------------------------------------------------
 
-// 8080 write cycle: set RS, assert CS#, put the 16 bits on the bus, strobe WR#, release CS#.
+// Write a 16-bit value to the controller, with RS = 0 for command, RS = 1 for data.
 inline void SSD1963_16bit::busWrite(uint16_t value, bool rs) {
-
-  // rs: 1 = Data, 0 = Command
   rs ? SSD1963_Config.rs.high() : SSD1963_Config.rs.low();
   SSD1963_Config.cs.low();
-  
+
   SSD1963_Config.lo.set((uint8_t)value);
   SSD1963_Config.hi.set((uint8_t)(value >> 8));
 
@@ -29,7 +39,7 @@ inline void SSD1963_16bit::busWrite(uint16_t value, bool rs) {
   SSD1963_Config.cs.high();
 }
 
-// 8080 read cycle: assert RS, set data ports as inputs, assert CS# and RD#, read the 16 bits, release RD# and CS#, restore data ports as outputs.
+// Read a 16-bit value from the controller.
 uint16_t SSD1963_16bit::busRead(void) {
   SSD1963_Config.rs.high();          // every readable register answers as data
 
@@ -53,72 +63,14 @@ uint16_t SSD1963_16bit::busRead(void) {
   return (uint16_t)lo | ((uint16_t)hi << 8);
 }
 
-/* ---- Level 1 ----*/
-
-// Write a command to the controller.
-void SSD1963_16bit::writeCommand(uint8_t cmd) {
-  // Command are always 8-bit, so the upper byte is zero
-  busWrite((uint16_t)cmd, false);   /* RS = 0, D7..D0 = cmd */
+// Puts 16 bits on the two data ports.
+void SSD1963_16bit::busData(uint16_t v) const {
+  *SSD1963_Config.lo.out = (uint8_t)v;
+  *SSD1963_Config.hi.out = (uint8_t)(v >> 8);
 }
 
-// Write a 16-bit word to the controller.
-void SSD1963_16bit::writeData(uint16_t data) {
-  busWrite(data, true);             /* RS = 1, D15..D0 = data */
-}
-
-// Read one 16-bit word back from the controller.
-uint16_t SSD1963_16bit::readData(void) {
-  return busRead();
-}
-
-// Write one byte to the controller.
-void SSD1963_16bit::writeData8(uint8_t data) {
-  writeData((uint16_t)data);
-}
-
-// Read one byte back from the controller.
-uint8_t SSD1963_16bit::readData8(void) {
-  return (uint8_t)readData();
-}
-
-
-
-/* ---- Level 2 ----*/
-
-// Init sequence. Call once from setup().
-bool SSD1963_16bit::begin(void) {
-  // RS and WR have no usable default: without them the panel cannot be driven.
-  if (!SSD1963_Config.rs.connected() || !SSD1963_Config.wr.connected()) return false;
-
-  // A control pin on a data port would be overwritten by every bus cycle.
-  const volatile uint8_t *dataLo = SSD1963_Config.lo.out;
-  const volatile uint8_t *dataHi = SSD1963_Config.hi.out;
-  const SSD1963Pin *ctrl[5] = { &SSD1963_Config.rs, &SSD1963_Config.wr,
-                                &SSD1963_Config.cs, &SSD1963_Config.rst,
-                                &SSD1963_Config.rd };
-  for (uint8_t i = 0; i < 5; i++) {
-    if (ctrl[i]->out == dataLo || ctrl[i]->out == dataHi) return false;
-  }
-  if (dataLo == dataHi) return false;   // the two halves must be different ports
-
-  // Control lines gpio setup:
-  SSD1963_Config.rs.output();  SSD1963_Config.rs.high();  // RS High
-  SSD1963_Config.wr.output();  SSD1963_Config.wr.high();  // WR# High
-  SSD1963_Config.cs.output();  SSD1963_Config.cs.high();  // CS# High
-  SSD1963_Config.rd.output();  SSD1963_Config.rd.high();  // RD# High
-  SSD1963_Config.rst.output(); SSD1963_Config.rst.high(); // RST# High
-
-  // Data bus as outputs, low:
-  SSD1963_Config.lo.output(); 
-  SSD1963_Config.hi.output();
-
-  reset();
-  initController();
-  return true;
-}
-
-// Hardware reset
-void SSD1963_16bit::reset(void) {
+// Reset the controller.
+void SSD1963_16bit::_hwReset(void) {
   // RST is active low. Datasheet asks >= 5 ms low before release;
   SSD1963_Config.rst.low();
   delay(10);
@@ -127,149 +79,111 @@ void SSD1963_16bit::reset(void) {
   delay(20);
 }
 
-// Backlight PWM through 0xBE. PWMF sets the frequency:
-// f_PWM = PLL / (256 * PWMF) / 256  (~1.5 kHz max with the 100 MHz PLL).
-void SSD1963_16bit::setBacklight(uint8_t brightness, uint8_t pwmFreqDivider) {
-  if (pwmFreqDivider == 0) pwmFreqDivider = 1;   // PWMF = 0 divides by zero
+// --------------------------------------------------------------------------
+// Command and data helpers
+// --------------------------------------------------------------------------
 
-  writeCommand(0xBE);         // set PWM configuration
-  writeData8(pwmFreqDivider); // PWMF[7:0]
-  writeData8(brightness);     // PWM[7:0]: duty = brightness / 256
-  writeData8(0x01);           // PWM from host + enable
-  writeData8(0xF0);           // DBC manual brightness
-  writeData8(0x00);           // DBC minimum brightness
-  writeData8(0x00);           // brightness prescaler
+// Write a command to the controller.
+void SSD1963_16bit::writeCommand(uint8_t cmd) {
+  // Command are always 8-bit, so the upper byte is zero
+  busWrite((uint16_t)cmd, false);   // RS = 0, D7..D0 = cmd
 }
 
-// 480x272 init table, 10 MHz crystal. Values checked against the SSD1963 datasheet Rev 1.1 (Jan 2010):
-void SSD1963_16bit::initController(void) {
-  // Software reset: 0x2A/0x2B go back to POR, forget any cached window.
-  writeCommand(0x01);
-  windowInvalidate();
-  delay(10);
-
-  // Set PLL to 100 MHz
-  writeCommand(0xE2);
-  writeData8(0x1D);   // M = 29 -> VCO = 10 MHz x 30 = 300 MHz
-  writeData8(0x02);   // N = 2  -> PLL = 300 / 3 = 100 MHz
-  writeData8(0x54);   // dummy + "effectuate" bit
-
-  writeCommand(0xE0);
-  writeData8(0x01);   // enable PLL
-  delay(100);         // datasheet: 100 ms for the PLL to lock
-
-  writeCommand(0xE0);
-  writeData8(0x03);   // PLL becomes system clock
-  delay(10);
-
-  writeCommand(0x01); // software reset again, now clocked by the PLL
-  delay(10);
-
-  // Set pixel clock to ~9.01 MHz
-  writeCommand(0xE6);
-  writeData8(0x01);   // LCDC_FPR[19:16]
-  writeData8(0x70);   // LCDC_FPR[15:8]
-  writeData8(0xA3);   // LCDC_FPR[7:0]
-
-  // Set TFT panel mode and panel size (in pixels - 1). The SSD1963 panel size
-  // registers describe the physical panel, so they must come from SSD1963_Config.width/SSD1963_Config.height
-  // and not from _width/_height, which are swapped by setRotation() (calling
-  // setRotation() before begin() would otherwise program 271x479 here).
-  writeCommand(0xB0);
-  writeData8(0x20);   // TFT, 24-bit RGB
-  writeData8(0x00);
-  writeData8((uint8_t)((SSD1963_Config.width - 1) >> 8));
-  writeData8((uint8_t)((SSD1963_Config.width - 1) & 0xFF));
-  writeData8((uint8_t)((SSD1963_Config.height - 1) >> 8));
-  writeData8((uint8_t)((SSD1963_Config.height - 1) & 0xFF));
-  writeData8(0x00);
-
-  // Set HSYNC: HT 525, HPS 43, HPW 40, LPS 2  (consistent with 480 columns: 43 = 40 + 3 back porch, 525 = 43 + 480 + 2 front porch)
-  writeCommand(0xB4);
-  writeData8(0x02); writeData8(0x0D);
-  writeData8(0x00); writeData8(0x2B);
-  writeData8(0x28);
-  writeData8(0x00); writeData8(0x02);
-  writeData8(0x00);
-
-  // Set VSYNC: VT 286, VPS 12, VPW 10, FPS 2  (272 rows: 12 = 10 + 2)
-  writeCommand(0xB6);
-  writeData8(0x01); writeData8(0x1E);
-  writeData8(0x00); writeData8(0x0C);
-  writeData8(0x0A);
-  writeData8(0x00); writeData8(0x02);
-
-  // Set 16-bit RGB565 data interface
-  writeCommand(0xF0);
-  writeData8(0x03);
-  delay(5);
-
-  // (0x36 is programmed by setRotation() below, so that the default rotation
-  // and the mirror bits are always produced by the same code path.)
-
-  // Backlight will be turned on by the user after the display is filled with a first frame, to avoid a white flash on power-up.
-  setBacklight(0);
-  setRotation(SSD1963_Rotation::DEG_0);
-  setMirror(SSD1963_Mirror::NONE);
-  invertDisplay(false);
-  enableDisplay(true);
-  windowInvalidate();   // registers were reset, no window is loaded
+// Write a 16-bit word to the controller.
+void SSD1963_16bit::writeData(uint16_t data) {
+  busWrite(data, true);             // RS = 1, D15..D0 = data
 }
 
-// Toggle panel output: 0x29 = display ON, 0x28 = display OFF (stops panel refresh).
-// Remember to turn off the backlight when refresh is disabled because the image will fade away.
-void SSD1963_16bit::enableDisplay(bool on) {
-  writeCommand(on ? 0x29 : 0x28);
+// Write one byte to the controller.
+void SSD1963_16bit::writeData8(uint8_t data) {
+  writeData((uint16_t)data);
 }
 
-// Panel sleep, 0x10: the controller turns the panel off and enters sleep mode.
-// The bus stays usable; the datasheet asks for 5 ms before the next command.
-void SSD1963_16bit::sleep(void) {
-  writeCommand(0x10);
-  delay(5);
+// Cycle the WR# pin n times.
+void SSD1963_16bit::writeBurst(uint32_t n) {
+  // The WR# port and mask are read once.
+  volatile uint8_t *wp = SSD1963_Config.wr.out;
+  const uint8_t wm = SSD1963_Config.wr.mask;
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
+
+  uint32_t left = n;
+  while (left) {
+    uint16_t chunk = (left > 0xFFFFUL) ? 0xFFFF : (uint16_t)left;
+    left -= chunk;
+    while (chunk >= 8) {
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
+      chunk -= 8;
+    }
+    while (chunk--) {
+      *wp = w0;
+      *wp = w1;
+    }
+  }
 }
 
-// Leave sleep mode, 0x11: it also turns the display on (0x29) by itself, so
-// enableDisplay(true) is not needed. 5 ms before the next command.
-void SSD1963_16bit::wake(void) {
-  writeCommand(0x11);
-  delay(5);
-  windowInvalidate();   // do not assume the window registers survived the sleep
+// Read one 16-bit word back from the controller.
+uint16_t SSD1963_16bit::readData(void) {
+  return busRead();
 }
 
-// Open the GRAM write window (or just restart it if it is already open).
-void SSD1963_16bit::setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1,uint16_t y1) {
-  // Command parameters are always 8-bit on this controller (datasheet 9.74)
+// Read one byte back from the controller.
+uint8_t SSD1963_16bit::readData8(void) {
+  return (uint8_t)readData();
+}
 
-  // SSD1963 column/page address commands stay tied to physical axes, so swap X/Y in software for 90/270 deg rotations.  
+// --------------------------------------------------------------------------
+// GRAM Window helpers
+// --------------------------------------------------------------------------
+
+/**
+ * @brief Opens a GRAM write window, or rewinds the open one.
+ * @param x0 Left edge, logical coordinates.
+ * @param y0 Top edge, logical coordinates.
+ * @param x1 Right edge, logical coordinates.
+ * @param y1 Bottom edge, logical coordinates.
+ * @note If the coordinates match the cached window, only write_memory_start is sent, which
+ *       rewinds the address pointer to the start of the window.
+*/
+void SSD1963_16bit::setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+  // Swap X/Y in software for 90/270 deg rotations.
   if (rotation & 0x01) {
     uint16_t tmp = x0; x0 = y0; y0 = tmp;
     tmp = x1; x1 = y1; y1 = tmp;
   }
 
-  // Window cache. Writing pixels never touches 0x2A/0x2B, and 0x36 does not
-  // change their meaning (A[5] is always 0 here), so the bounds stay valid
-  // until a controller reset or another window is opened. When the requested
-  // window is the one already loaded, 0x2C alone restarts the address pointer
-  // at (SC, SP) (datasheet 9.18): 1 bus write instead of 11 (~36 us saved).
+  // Mirror the target window bounds within the single-page coordinates
+  //    to match the reverse write auto-increment (A[6] / A[7] in 0x36).
+  if (_madctl.bits.colAddrOrder) {
+    uint16_t nx0 = (uint16_t)(WIDTH - 1 - x1);
+    uint16_t nx1 = (uint16_t)(WIDTH - 1 - x0);
+    x0 = nx0;
+    x1 = nx1;
+  }
+  if (_madctl.bits.pageAddrOrder) {
+    uint16_t ny0 = (uint16_t)(HEIGHT - 1 - y1);
+    uint16_t ny1 = (uint16_t)(HEIGHT - 1 - y0);
+    y0 = ny0;
+    y1 = ny1;
+  }
+
+  // Offset the page address into the frame buffer block of the write page
+  if (_pageOffsetY) {
+    y0 = (uint16_t)(y0 + _pageOffsetY);
+    y1 = (uint16_t)(y1 + _pageOffsetY);
+  }
+
   if (x0 == _winX0 && y0 == _winY0 && x1 == _winX1 && y1 == _winY1) {
-    writeCommand(0x2C);   // memory write: rewind to the start of the window
+    _writeMemory();   // memory write: rewind to the start of the window
     return;
   }
 
-  writeCommand(0x2A);   // column address set
-  writeData8((uint8_t)(x0 >> 8));
-  writeData8((uint8_t)(x0 & 0xFF));
-  writeData8((uint8_t)(x1 >> 8));
-  writeData8((uint8_t)(x1 & 0xFF));
-
-  writeCommand(0x2B);   // page address set
-  writeData8((uint8_t)(y0 >> 8));
-  writeData8((uint8_t)(y0 & 0xFF));
-  writeData8((uint8_t)(y1 >> 8));
-  writeData8((uint8_t)(y1 & 0xFF));
-
-  writeCommand(0x2C);   // memory write
+  _setColumnAddress(x0, x1);
+  _setPageAddress(y0, y1);
+  _writeMemory();
 
   _winX0 = x0;
   _winY0 = y0;
@@ -277,94 +191,159 @@ void SSD1963_16bit::setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1,uint16_t
   _winY1 = y1;
 }
 
-// Forget the cached window: after a reset 0x2A/0x2B are back to their POR
-// values, so the next setAddrWindow() must program them again.
-void SSD1963_16bit::windowInvalidate(void) { 
-  _winX0 = 0xFFFF; 
+/**
+ * @brief Forgets the cached window, so the next setAddrWindow() reprograms it.
+ */
+void SSD1963_16bit::windowInvalidate(void) {
+  _winX0 = 0xFFFF;
 }
-
-/* ---- Adafruit_GFX adapter ----*/
-
-// 0x36 = set_address_mode, datasheet section 9.24:
-//   A7 Page address order   0 = top -> bottom, 1 = bottom -> top
-//   A6 Column address order 0 = left -> right, 1 = right -> left
-//   A5 Page/column order    0 = normal, 1 = reversed
-//   A4 Line address order   0 = refresh top -> bottom, 1 = bottom -> top
-//   A3 RGB/BGR order        0 = RGB, 1 = BGR
-//   A2 Display data latch   0 = refresh left -> right, 1 = right -> left
-//   A1 Flip Horizontal      0 = normal, 1 = flipped
-//   A0 Flip Vertical        0 = normal, 1 = flipped
-
-const uint8_t SSD1963_16bit::SSD1963_MADCTL_ROT[4] = {
-    0x00, // 0: 0°   (normal)
-    0x02, // 1: 90°  CW (X/Y swapped + horizontal flip A[1])
-    0x03, // 2: 180° (horizontal flip A[1] + vertical flip A[0])
-    0x01  // 3: 270° CW (X/Y swapped + vertical flip A[0])
-};
-
-void SSD1963_16bit::setAddressMode(uint8_t madctl) {
-  writeCommand(0x36);
-  writeData8(madctl);
-  windowInvalidate();
-}
-
-// Set the rotation (0..3) of the display. 0 = normal, 1 = 90° CW, 2 = 180°, 3 = 270° CW.
-void SSD1963_16bit::setRotation(uint8_t r) {
-  rotation = r & 0x03;
-
-  // Same logic as Adafruit_GFX::setRotation(): 90 and 270 swap the extents.
-  switch (rotation) {
-  case 1:
-  case 3:
-    _width = SSD1963_Config.height;
-    _height = SSD1963_Config.width;
-    break;
-  default:
-    _width = SSD1963_Config.width;
-    _height = SSD1963_Config.height;
-    break;
-  }
-
-  _applyMadctl();
-  windowInvalidate();
-}
-
-// Set the mirror mode (X/Y) of the display.
-void SSD1963_16bit::setMirror(uint8_t m) {
-  _mirror = m & 0x03;
-  _applyMadctl();
-}
-
-// Enable color inversion.
-void SSD1963_16bit::invertDisplay(bool i) {
-  writeCommand(i ? 0x21 : 0x20);
-}
-
-// Recompute 0x36 from Adafruit_GFX::rotation and _mirror and send it.
-void SSD1963_16bit::_applyMadctl() {
-  uint8_t val = SSD1963_MADCTL_ROT[rotation];
-  const uint8_t m = static_cast<uint8_t>(_mirror);
-
-  // In portrait (rotation 1 or 3), X and Y axes are swapped relative to the panel
-  const uint8_t flipX = (rotation & 0x01) ? 0x02 : 0x01; // Top <-> Bottom
-  const uint8_t flipY = (rotation & 0x01) ? 0x01 : 0x02; // Left <-> Right
-
-  if (m & static_cast<uint8_t>(SSD1963_Mirror::MIRROR_X)) {
-    val ^= flipX;
-  }
-  if (m & static_cast<uint8_t>(SSD1963_Mirror::MIRROR_Y)) {
-    val ^= flipY;
-  }
-
-  setAddressMode(val);
-}
-
 
 // --------------------------------------------------------------------------
 // Streaming helpers
 // --------------------------------------------------------------------------
 
-// The colour is pushed on the bus once and then only WR is strobed: the data lines stay constant for the whole fill.
+/**
+ * @brief Latch one pixel and pulse WR#, with the ports already in registers.
+ * @note File-local and forced inline: there is no LTO in this toolchain, so a
+ *       call per pixel would cost more than the stores it saves.
+ */
+static SSD1963_INLINE void emitPixel(volatile uint8_t *lp, volatile uint8_t *hp, volatile uint8_t *wp, uint8_t w0,
+                                     uint8_t w1, uint16_t v) {
+  *lp = (uint8_t)v;
+  *hp = (uint8_t)(v >> 8);
+  *wp = w0;   // WR# low
+  *wp = w1;   // WR# high: the controller latches on this edge
+}
+
+/**
+ * @brief Streams one scan of a glyph: `n` bits, each repeated `scale` times.
+ * @param bits Bit 0 is the first pixel of the scan, bit 1 the second, and so on.
+ * @param n Bits to consume.
+ * @param scale Pixels per bit (the font scale along the scan direction).
+ * @param fg Colour for a set bit, @p bg for a clear one.
+ * @note Two things are deliberate here. The bit pointer is shifted by one, not
+ *       by a variable count: the MSP430 has no variable shift instruction, so
+ *       `bits >> i` compiles into a loop. And the scale is a repeat loop, not a
+ *       multiply: a variable multiply would call the library from inside the
+ *       glyph.
+ */
+static SSD1963_INLINE void emitPattern(volatile uint8_t *lp, volatile uint8_t *hp, volatile uint8_t *wp, uint8_t w0,
+                                       uint8_t w1, uint8_t bits, uint8_t n, uint8_t scale, uint16_t fg, uint16_t bg) {
+  // Scale 1 is by far the common case (body text) and gets its own loop: the
+  // generic one reloads `scale` from the stack on every single pixel.
+  if (scale == 1) {
+    while (n--) {
+      const uint16_t v = (bits & 1U) ? fg : bg;
+      bits >>= 1;
+      *lp = (uint8_t)v;
+      *hp = (uint8_t)(v >> 8);
+      *wp = w0;
+      *wp = w1;
+    }
+    return;
+  }
+
+  while (n--) {
+    const uint16_t v = (bits & 1U) ? fg : bg;
+    bits >>= 1;
+    *lp = (uint8_t)v;
+    *hp = (uint8_t)(v >> 8);
+    uint8_t k = scale;
+    do {
+      *wp = w0;
+      *wp = w1;
+    } while (--k);
+  }
+}
+
+/**
+ * @brief Streams a linear run of pixels into the open GRAM window.
+ * @param data Source buffer, `n` pixels in GRAM order.
+ * @param n Pixel count.
+ * @note The ports and the two WR# register values are read once, exactly as
+ *       writeBurst() does, so the loop reduces to two data stores and two
+ *       strobe stores per pixel instead of a read-modify-write of PxOUT.
+ */
+void SSD1963_16bit::pushColors(const uint16_t *data, uint32_t n) {
+  if (!data || !n) return;
+
+  volatile uint8_t *const lp = SSD1963_Config.lo.out;
+  volatile uint8_t *const hp = SSD1963_Config.hi.out;
+  volatile uint8_t *const wp = SSD1963_Config.wr.out;
+  const uint8_t wm = SSD1963_Config.wr.mask;
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
+
+  SSD1963_Config.rs.high();
+  SSD1963_Config.cs.low();
+
+  // Chunked so the inner counter stays 16 bit: a 32-bit decrement would cost
+  // two extra cycles on every pixel.
+  uint32_t left = n;
+  while (left) {
+    uint16_t chunk = (left > 0xFFFFUL) ? 0xFFFF : (uint16_t)left;
+    left -= chunk;
+    while (chunk--) {
+      emitPixel(lp, hp, wp, w0, w1, *data++);
+    }
+  }
+
+  SSD1963_Config.cs.high();
+  // The window is deliberately left cached and the address pointer at the end of
+  // the window, so a following fill of the same rectangle restarts it with 0x2C.
+}
+
+/**
+ * @brief Streams a row-major w x h buffer into the open GRAM window.
+ * @param data Source buffer, w * h pixels.
+ * @param w Width in pixels.
+ * @param h Height in pixels.
+ * @note At 90/270 degrees the GRAM scans logical Y first, so the buffer is
+ *       sent column by column to compensate.
+ */
+void SSD1963_16bit::pushColors(const uint16_t *data, int16_t w, int16_t h) {
+  if (!data || w <= 0 || h <= 0) return;
+
+  // Landscape: GRAM order equals the buffer order, so it is a plain run.
+  if (!(rotation & 0x01)) {
+    pushColors(data, (uint32_t)w * (uint32_t)h);
+    return;
+  }
+
+  // Portrait: the window scans logical Y first, so the row-major buffer has to
+  // be walked column by column. Same hoisting as pushColors(data, n).
+  volatile uint8_t *const lp = SSD1963_Config.lo.out;
+  volatile uint8_t *const hp = SSD1963_Config.hi.out;
+  volatile uint8_t *const wp = SSD1963_Config.wr.out;
+  const uint8_t wm = SSD1963_Config.wr.mask;
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
+
+  SSD1963_Config.rs.high();
+  SSD1963_Config.cs.low();
+
+  for (int16_t col = 0; col < w; col++) {
+    const uint16_t *p = data + col;
+    int16_t row = h;
+    while (row--) {
+      emitPixel(lp, hp, wp, w0, w1, *p);
+      p += w;
+    }
+  }
+
+  SSD1963_Config.cs.high();
+}
+
+/**
+ * @brief Open window plus solid stream: the fast path of every fill.
+ * @param x Left edge, logical coordinates.
+ * @param y Top edge, logical coordinates.
+ * @param w Width in pixels, must be positive.
+ * @param h Height in pixels, must be positive.
+ * @param color RGB565 colour.
+ * @note Assumes the rectangle is already clipped. CS# stays low for the whole
+ *       run and the window is left cached on purpose.
+ */
 void SSD1963_16bit::fillRectRaw(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
   if (w <= 0 || h <= 0) return;
 
@@ -376,56 +355,26 @@ void SSD1963_16bit::fillRectRaw(int16_t x, int16_t y, int16_t w, int16_t h, uint
   SSD1963_Config.rs.high();
   SSD1963_Config.cs.low();      // keep CS# low for the whole stream: one edge, not one per pixel
   busData(color);
-
-  streamSolid(n);
+  writeBurst(n);
 
   SSD1963_Config.cs.high();
   // No invalidation: the window bounds are still loaded, so the next identical
   // fill only needs 0x2C to restart at (SC, SP).
 }
 
-// Push n sequential pixels from a RAM buffer into the currently open window.
-void SSD1963_16bit::pushColors(const uint16_t *data, uint32_t n) {
-  if (!data || !n) return;
-
-  SSD1963_Config.rs.high();
-  SSD1963_Config.cs.low();
-  while (n--) {
-    busData(*data++);
-    SSD1963_Config.wr.strobe();
-  }
-  SSD1963_Config.cs.high();
-  // The window is deliberately left cached and the address pointer at the end of
-  // the window, so a following fill of the same rectangle restarts it with 0x2C.
-}
-
-// Push a 2D row-major buffer (w x h) of pixels into the currently open window.
-void SSD1963_16bit::pushColors(const uint16_t *data, int16_t w, int16_t h) {
-  if (!data || w <= 0 || h <= 0) return;
-
-  if (rotation & 0x01) {
-    // Portrait: GRAM scans logical Y first, so stream column by column.
-    SSD1963_Config.rs.high();
-    SSD1963_Config.cs.low();
-    for (int16_t col = 0; col < w; col++) {
-      const uint16_t *p = data + col;
-      for (int16_t row = 0; row < h; row++) {
-        busData(*p);
-        SSD1963_Config.wr.strobe();
-        p += w;
-      }
-    }
-    SSD1963_Config.cs.high();
-  } else {
-    pushColors(data, (uint32_t)w * (uint32_t)h);
-  }
-}
 
 // --------------------------------------------------------------------------
 // Adafruit_GFX primitives
 // --------------------------------------------------------------------------
 
-// Draws a single clipped pixel at (x, y) with the given RGB565 colour.
+/**
+ * @brief Draws one clipped RGB565 pixel.
+ * @param x Horizontal coordinate.
+ * @param y Vertical coordinate.
+ * @param color RGB565 colour.
+ * @note Each pixel opens a 1x1 window (0x2A/0x2B/0x2C): this is the required
+ *       GFX primitive, not the fast path.
+ */
 void SSD1963_16bit::drawPixel(int16_t x, int16_t y, uint16_t color) {
   if (x < 0 || y < 0 || x >= _width || y >= _height) return;
 
@@ -433,8 +382,56 @@ void SSD1963_16bit::drawPixel(int16_t x, int16_t y, uint16_t color) {
   writeData(color);
 }
 
+/**
+ * @brief Alias of drawPixel(), kept for Adafruit_GFX.
+ * @param x Horizontal coordinate.
+ * @param y Vertical coordinate.
+ * @param color RGB565 colour.
+ * @note Each pixel opens a 1x1 window (0x2A/0x2B/0x2C): this is the required
+ *       GFX primitive, not the fast path.
+ */
+void SSD1963_16bit::writePixel(int16_t x, int16_t y, uint16_t color) {
+  drawPixel(x, y, color);
+}
 
-// Clipped solid rectangle entry point; uses the fast solid stream path.
+/**
+ * @brief Draws a w x h RGB565 bitmap at (x, y).
+ * @param x Left edge of the destination rectangle.
+ * @param y Top edge of the destination rectangle.
+ * @param w Width in pixels.
+ * @param h Height in pixels.
+ * @param data Row-major source buffer, w * h pixels, RGB565.
+ * @note The rectangle must be fully inside the display: there is no clipping
+ *       and an out-of-bounds call is silently ignored instead.
+ */
+void SSD1963_16bit::writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
+  if (w <= 0 || h <= 0 || !data) return;
+  if (x < 0 || y < 0 || x + w > _width || y + h > _height) return;
+
+  setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)(x + w - 1), (uint16_t)(y + h - 1));
+  pushColors(data, (uint32_t)w * (uint32_t)h);
+}
+
+/**
+   * @brief Same as fillRect(), kept for Adafruit_GFX.
+   * @param x Left edge.
+   * @param y Top edge.
+   * @param w Width in pixels.
+   * @param h Height in pixels.
+   * @param color RGB565 colour.
+   */
+void SSD1963_16bit::writeFillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
+  fillRect(x, y, w, h, color);
+}
+
+/**
+ * @brief Clipped solid rectangle, streamed as one window.
+ * @param x Left edge.
+ * @param y Top edge.
+ * @param w Width; a rectangle partly outside the display is clipped.
+ * @param h Height; a rectangle partly outside the display is clipped.
+ * @param color RGB565 colour.
+ */
 void SSD1963_16bit::fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
   if (w <= 0 || h <= 0) return;
   if (x >= _width || y >= _height) return;
@@ -447,22 +444,22 @@ void SSD1963_16bit::fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_
   fillRectRaw(x, y, w, h, color);
 }
 
-// Fills the entire active display area with a single RGB565 colour.
+/**
+ * @brief Fills the whole drawing surface with one colour.
+ * @param color RGB565 colour.
+ * @note Equivalent to fillRect(0, 0, width(), height(), color).
+ */
 void SSD1963_16bit::fillScreen(uint16_t color) {
   fillRect(0, 0, _width, _height, color);
 }
 
-// Writes a single pixel inside an active write transaction without extra overhead.
-void SSD1963_16bit::writePixel(int16_t x, int16_t y, uint16_t color) {
-  drawPixel(x, y, color);
-}
-
-// Delegate to fillRect; Adafruit_GFX expects both entry points to be overridden.
-void SSD1963_16bit::writeFillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
-  fillRect(x, y, w, h, color);
-}
-
-// Draws a horizontal line using a single GRAM window and repeated WR pulses.
+/**
+ * @brief Clipped horizontal line, streamed as one solid run.
+ * @param x Left edge.
+ * @param y Row of the line.
+ * @param w Length in pixels.
+ * @param color RGB565 colour.
+ */
 void SSD1963_16bit::writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) {
   if (w <= 0) return;
   if (y < 0 || y >= _height) return;
@@ -474,7 +471,13 @@ void SSD1963_16bit::writeFastHLine(int16_t x, int16_t y, int16_t w, uint16_t col
   fillRectRaw(x, y, w, 1, color);
 }
 
-// Draws a vertical line using a single GRAM window and repeated WR pulses.
+/**
+ * @brief Clipped vertical line, streamed as one solid run.
+ * @param x Column of the line.
+ * @param y Top edge.
+ * @param h Length in pixels.
+ * @param color RGB565 colour.
+ */
 void SSD1963_16bit::writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) {
   if (h <= 0) return;
   if (x < 0 || x >= _width) return;
@@ -486,13 +489,15 @@ void SSD1963_16bit::writeFastVLine(int16_t x, int16_t y, int16_t h, uint16_t col
   fillRectRaw(x, y, 1, h, color);
 }
 
-// Adafruit_GFX::writeLine() walks a line one pixel at a time, and every
-// writePixel() opens a 1x1 GRAM window: with this driver that is ~40 us of
-// commands per pixel, i.e. ~19 ms for one 480-pixel horizontal drawLine().
-// Here the pixels that share a scan row are streamed as one solid run, so an
-// axis-aligned line costs a single window and a diagonal line costs one window
-// per row it crosses. The Bresenham sequence is the same as Adafruit's, so the
-// set of pixels drawn is identical.
+/**
+   * @brief Bresenham line that streams the pixels sharing a scan row.
+   * @param x0 Start point, horizontal coordinate.
+   * @param y0 Start point, vertical coordinate.
+   * @param x1 End point, horizontal coordinate.
+   * @param y1 End point, vertical coordinate.
+   * @param color RGB565 colour.
+   * @note Automatically detects horizontal and vertical lines for faster drawing.
+   */
 void SSD1963_16bit::writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color) {
   // Axis-aligned lines: one window for the whole span. This is the path
   // Adafruit_GFX::drawLine() takes, through drawFastHLine()/drawFastVLine().
@@ -545,35 +550,51 @@ void SSD1963_16bit::writeLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, ui
   else       fillRect(runX, runY, (int16_t)(x1 + 1 - runX), 1, color);
 }
 
-// Streams an arbitrary RGB565 pixel buffer into the (x, y, w, h) GRAM window.
-void SSD1963_16bit::writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
-  if (w <= 0 || h <= 0 || !data) return;
-  if (x < 0 || y < 0 || x + w > _width || y + h > _height) return;
 
-  setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)(x + w - 1), (uint16_t)(y + h - 1));
-  pushColors(data, (uint32_t)w * (uint32_t)h);
-}
-
+// --------------------------------------------------------------------------
+// Adafruit_GFX DrawChar() acceleration
+// --------------------------------------------------------------------------
 
 // Adafruit_GFX draws a character pixel by pixel (or in small filled runs),
-// so with this driver every pixel would open and close an address window:
-// measured 42 us per pixel, i.e. ~1.2 ms for one size-1 character.
+// so with this driver every pixel would open its own address window: measured
+// 25.8 us per drawPixel, i.e. ~1.24 ms for one size-1 character.
 //
 // Here the whole character cell (6 * size_x wide, 8 * size_y tall) is opened
 // as ONE window and every pixel of the cell is streamed into it, background
 // included. The classic 5x8 font is column major with bit 0 = top row.
 //
-// 48 pixels in one window cost ~40 us of window setup + 48 WR pulses (~10 us)
-// instead of 48 windows: ~22x faster.
+// Measured: 91 us for a size-1 character, ~13x less than the per-pixel path.
+// 15 us of that is the window itself; the rest is 48 pixels at the streaming
+// floor (two data stores and two strobe stores each).
 
-// Forward uniform scaling to the general (size_x, size_y) overload.
+/**
+ * @brief Draws a character with uniform scaling.
+ * @param x Left edge of the character cell.
+ * @param y Top edge of the character cell.
+ * @param c Character code.
+ * @param color RGB565 foreground colour.
+ * @param bg RGB565 background colour.
+ * @param size Scale factor, same for both axes.
+ * @note Falls back to Adafruit_GFX::drawChar() for custom fonts, a zero
+ *       scale, a cell outside the display, or when bg equals color.
+ */
 void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, uint16_t bg, uint8_t size) {
   drawChar(x, y, c, color, bg, size, size);
 }
 
-// Accelerated version of Adafruit_GFX::drawChar() for the classic 5x8 font, with optional scaling.
+/**
+ * @brief Draws a character by streaming its 6x8 cell as one window.
+ * @param x Left edge of the character cell.
+ * @param y Top edge of the character cell.
+ * @param c Character code.
+ * @param color RGB565 foreground colour.
+ * @param bg RGB565 background colour.
+ * @param size_x Horizontal scale factor.
+ * @param size_y Vertical scale factor.
+ * @note Falls back to Adafruit_GFX::drawChar() for custom fonts, a zero
+ *       scale, a cell outside the display, or when bg equals color.
+ */
 void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, uint16_t bg, uint8_t size_x, uint8_t size_y) {
-  // DeepSeek discovered this optimization and I have no intention of figuring out the sorcery behind it :)
   if (!_utf8) c &= 0xFF;
 
   const int16_t w = (int16_t)(6 * size_x);
@@ -598,108 +619,91 @@ void SSD1963_16bit::drawChar(int16_t x, int16_t y, uint16_t c, uint16_t color, u
   uint8_t g[5];
   for (uint8_t i = 0; i < 5; i++) g[i] = Adafruit_GFX::glyphColumn((uint8_t)c, i);
 
-  uint16_t cur = 0;
-  bool cur_valid = false;
+  // Ports and strobe levels hoisted out of the loops: from here on a pixel is
+  // two data stores and two strobe stores, like writeBurst().
+  volatile uint8_t *const lp = SSD1963_Config.lo.out;
+  volatile uint8_t *const hp = SSD1963_Config.hi.out;
+  volatile uint8_t *const wp = SSD1963_Config.wr.out;
+  const uint8_t wm = SSD1963_Config.wr.mask;
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
 
   if (rotation & 0x01) {
-    // Portrait: GRAM scans logical Y first, matching the font's native column-major layout.
-    if (size_x == 1 && size_y == 1) {
-      for (uint8_t i = 0; i < 6; i++) {
-        uint8_t colBits = (i < 5) ? g[i] : 0x00;
-        for (uint8_t j = 0; j < 8; j++) {
-          uint16_t px = (colBits & (1U << j)) ? color : bg;
-          if (!cur_valid || px != cur) {
-            cur = px;
-            cur_valid = true;
-            busData(cur);
-          }
-          SSD1963_Config.wr.strobe();
-        }
-      }
-    } else {
-      for (uint8_t i = 0; i < 6; i++) {
-        uint8_t colBits = (i < 5) ? g[i] : 0x00;
-        for (uint8_t xx = 0; xx < size_x; xx++) {
-          for (uint8_t j = 0; j < 8; j++) {
-            uint16_t px = (colBits & (1U << j)) ? color : bg;
-            if (!cur_valid || px != cur) {
-              cur = px;
-              cur_valid = true;
-              busData(cur);
-            }
-            for (uint8_t yy = 0; yy < size_y; yy++) {
-              SSD1963_Config.wr.strobe();
-            }
-          }
-        }
+    // Portrait: the window scans logical Y first and the font is already
+    // column-major, so one font column is one scan of eight pixels. With a
+    // scale, each column is repeated size_x times along the scan axis and each
+    // pixel stands for size_y pixels across it.
+    const uint8_t scale = (uint8_t)size_y;
+    for (uint8_t i = 0; i < 6; i++) {
+      const uint8_t colBits = (i < 5) ? g[i] : 0x00;
+      for (uint8_t xx = 0; xx < size_x; xx++) {
+        emitPattern(lp, hp, wp, w0, w1, colBits, 8, scale, color, bg);
       }
     }
   } else {
-    // Landscape: GRAM scans logical X first (row-by-row).
-    if (size_x == 1 && size_y == 1) {
-      for (uint8_t j = 0; j < 8; j++) {
-        uint8_t bit = (uint8_t)(1 << j);
-        for (uint8_t i = 0; i < 6; i++) {
-          uint16_t px = (i < 5 && (g[i] & bit)) ? color : bg;
-          if (!cur_valid || px != cur) {
-            cur = px;
-            cur_valid = true;
-            busData(cur);
-          }
-          SSD1963_Config.wr.strobe();
-        }
-      }
-    } else {
-      uint16_t rowpx[6];
-      for (uint8_t j = 0; j < 8; j++) {
-        uint8_t bit = (uint8_t)(1 << j);
-        for (uint8_t i = 0; i < 5; i++) rowpx[i] = (g[i] & bit) ? color : bg;
-        rowpx[5] = bg;
-
-        for (uint8_t yy = 0; yy < size_y; yy++) {
-          for (uint8_t i = 0; i < 6; i++) {
-            uint16_t px = rowpx[i];
-            if (!cur_valid || px != cur) {
-              cur = px;
-              cur_valid = true;
-              busData(cur);
-            }
-            for (uint8_t xx = 0; xx < size_x; xx++) {
-              SSD1963_Config.wr.strobe();
-            }
-          }
-        }
+    // Landscape: the window scans logical X first, so the font has to be
+    // transposed row by row. The five column bytes are shifted in place, which
+    // gives the six bits of the current row in a few cycles.
+    uint8_t c0 = g[0], c1 = g[1], c2 = g[2], c3 = g[3], c4 = g[4];
+    const uint8_t scale = (uint8_t)size_x;
+    for (uint8_t j = 0; j < 8; j++) {
+      const uint8_t bits = (uint8_t)((c0 & 1U) | ((c1 & 1U) << 1) |
+                                     ((c2 & 1U) << 2) | ((c3 & 1U) << 3) |
+                                     ((c4 & 1U) << 4));
+      c0 >>= 1; c1 >>= 1; c2 >>= 1; c3 >>= 1; c4 >>= 1;
+      for (uint8_t yy = 0; yy < size_y; yy++) {
+        emitPattern(lp, hp, wp, w0, w1, bits, 6, scale, color, bg);
       }
     }
   }
 
   SSD1963_Config.cs.high();
-  // Window deliberately left cached: the bounds are still loaded in the controller.
 }
 
-// Solid fill: the colour is put on the bus once, then only WR is toggled. The WR
-// port and mask are read once here, so the inner loop never touches the object.
-void SSD1963_16bit::streamSolid(uint32_t n) {
-  volatile uint8_t *wp = SSD1963_Config.wr.out;
-  const uint8_t wm = SSD1963_Config.wr.mask;
-  const uint8_t w0 = (uint8_t)(*wp & ~wm);
-  const uint8_t w1 = (uint8_t)(w0 | wm);
 
-  uint32_t left = n;
-  while (left) {
-    uint16_t chunk = (left > 0xFFFFUL) ? 0xFFFF : (uint16_t)left;
-    left -= chunk;
-    while (chunk >= 8) {
-      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
-      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
-      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
-      *wp = w0; *wp = w1; *wp = w0; *wp = w1;
-      chunk -= 8;
-    }
-    while (chunk--) {
-      *wp = w0;
-      *wp = w1;
-    }
-  }
+// --------------------------------------------------------------------------
+// Address mode commands (for the other commands see SSD1963_driver.cpp)
+// --------------------------------------------------------------------------
+
+// These commands live here because the Adafruit_GFX primitives inline them.
+
+/**
+ * @brief Set the column address of the frame buffer accessed by the host
+ * processor with write_memory_start (0x2C), read_memory_start (0x2E),
+ * write_memory_continue (0x3C) and read_memory_continue (0x3E).
+ * 
+ * @param x0 Start column number
+ * @param x1 End column number
+ */
+void SSD1963_16bit::_setColumnAddress(uint16_t x0, uint16_t x1) {
+  writeCommand(0x2A);   // CMD: set_column_address
+  writeData8((uint8_t)(x0 >> 8));
+  writeData8((uint8_t)(x0 & 0xFF));
+  writeData8((uint8_t)(x1 >> 8));
+  writeData8((uint8_t)(x1 & 0xFF));
 }
 
+/**
+ * @brief Set the page address of the frame buffer accessed by the host
+ * processor with write_memory_start (0x2C), read_memory_start (0x2E),
+ * write_memory_continue (0x3C) and read_memory_continue (0x3E).
+ * 
+ * @param y0 Start page (row) number
+ * @param y1 End page (row) number
+ */
+void SSD1963_16bit::_setPageAddress(uint16_t y0, uint16_t y1) {
+  writeCommand(0x2B);   // CMD: set_page_address
+  writeData8((uint8_t)(y0 >> 8));
+  writeData8((uint8_t)(y0 & 0xFF));
+  writeData8((uint8_t)(y1 >> 8));
+  writeData8((uint8_t)(y1 & 0xFF));
+}
+
+/**
+ * @brief Transfer image information from the host processor interface to
+ * the SSD1963 starting at the location provided by set_column_address (0x2A)
+ * and set_page_address (0x2B).
+ */
+void SSD1963_16bit::_writeMemory(void){
+  writeCommand(0x2C); // CMD: write_memory_start
+}
