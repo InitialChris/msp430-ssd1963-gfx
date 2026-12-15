@@ -1,0 +1,3 @@
+# Keep the bytes exactly as written: the sources are LF and core.autocrlf=true
+# would otherwise rewrite them on every checkout.
+* -text
