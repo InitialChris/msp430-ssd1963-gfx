@@ -10,34 +10,40 @@ Targets the legacy MSP430/Energia GCC 4.6 toolchain.
 
 ## Index
 
-- [Features](#features)
-- [Hardware notes](#hardware-notes)
-  - [Backlight control](#backlight-control)
-- [Installation](#installation)
-- [Configuration](#configuration)
-- [Quick Start](#quick-start)
-- [API Reference](#api-reference)
-- [Footprint](#footprint)
-- [Examples](#examples)
-- [Known Limitations](#known-limitations)
-- [License](#license)
+- [SSD1963 16-Bit Parallel GFX Driver](#ssd1963-16-bit-parallel-gfx-driver)
+  - [Index](#index)
+  - [Features](#features)
+  - [Hardware notes](#hardware-notes)
+    - [Backlight control](#backlight-control)
+  - [Installation](#installation)
+  - [Configuration](#configuration)
+  - [Quick Start](#quick-start)
+  - [API Reference](#api-reference)
+    - [Hardware-specific entry points](#hardware-specific-entry-points)
+    - [Pages (Off-Screen Buffers)](#pages-off-screen-buffers)
+  - [Footprint](#footprint)
+  - [Examples](#examples)
+  - [Known Limitations](#known-limitations)
+  - [References](#references)
+  - [License](#license)
 
 ## Features
 - **Full `Adafruit_GFX` API:** Supports all standard drawing primitives as well as custom `GFXfont` fonts (custom glyphs fall back to the generic rendering path).
 - **Direct port I/O:** Pins and ports are resolved at compile time via a `static const` configuration struct, completely bypassing `digitalWrite()` overhead.
 - **Hardware rotation & mirroring:** Supports 0°/90°/180°/270° rotation along with independent X/Y axis mirroring.
+- **Off-screen pages:** The frame buffer holds several full-screen pages (3 on a 480×272 panel). Draw on a hidden page, then show it without visible transition.
 - **SSD1963 display controls:** Built-in support for sleep/wake, color inversion, and display on/off commands.
 - **Backlight control:** Adjust display brightness directly through the SSD1963 PWM controller.
-- **Accelerated text rendering:** Up to 22x faster than the default `Adafruit_GFX` implementation *(see note below)*.
+- **Accelerated text rendering:** about 13x faster than drawing the same cell pixel by pixel, 91 us against ~1.24 ms for a 6x8 character *(see note below)*.
 - **Address window caching:** Reopening the same address window consecutively sends only the memory write command instead of three commands.
 - **C++98-compatible:** Builds cleanly with the default Energia / GCC 4.6 compiler settings without requiring extra flags.
 
-> **Note:** Accelerated text rendering applies only to the built-in 5×7 Adafruit font when drawn with a solid background color (optimization contributed by DeepSeek).
+> **Note:** Accelerated text rendering applies only to the built-in 5×7 Adafruit font when drawn with a solid background color (optimization contributed by DeepSeek). Any other font, and a transparent background, fall back to `Adafruit_GFX`.
 
 ## Hardware notes
 
 The controller init sequence in `initController()` **is tuned for a 480×272 panel** (10 MHz crystal,
-PLL 100 MHz, pixel clock ≈ 9.01 MHz, HSYNC/VSYNC porch values, backlight PWM). The `width` and
+PLL 100 MHz, pixel clock 9.000 MHz, 59.94 Hz refresh). The `width` and
 `height` fields of `SSD1963_Config` only change the geometry the driver draws into: a panel with
 different timings needs those register values edited. See more details on
 [SSD1963 datasheet (Rev 1.1)](https://www.hpinfotech.ro/SSD1963.pdf).
@@ -57,7 +63,7 @@ The breakout board provides multiple ways to control the backlight, depending on
   <img src="img/backlight_control.jpg" alt="Backlight Control solder jumper with the LED_A, Always On and 1963_PWM positions" width="460">
 </p>
 
-Depending on the LED boost converter fitted on the display breakout board, driving the backlight directly from the SSD1963 PWM output can cause audible coil whine. Because the PWM frequency is `f_PWM = PLL / (256 * PWMF[7:0]) / 256` (~1.53 kHz max at a 100 MHz PLL), even the smallest valid `PWMF` divider keeps the switching well inside the audible band. The divider can be set via the second argument of `setBacklight()` (e.g., `setBacklight(255, 0x16)`).
+Depending on the LED boost converter fitted on the display breakout board, driving the backlight directly from the SSD1963 PWM output can cause audible coil whine. Because the PWM frequency is `f_PWM = PLL / (256 * PWMF[7:0]) / 256` (~1.53 kHz max at a 100 MHz PLL), even the smallest valid `PWMF` divider keeps the switching well inside the audible band. The divider is set with `setBacklightConfig()` (e.g. `setBacklightConfig(0x16)`), the brightness with `setBacklight(255)`.
 
 Two possible ways to address this:
 - **RC low-pass filter:** Insert an RC filter between the SSD1963 `PWM` pin and the boost converter's `EN`/`DIM` pin, then increase the divider (e.g., `10 kΩ` + `1 µF`, `PWMF = 0x16`). This smooths the signal enough to dim the display without audible noise.
@@ -69,8 +75,7 @@ Using **Platformio**:
 
 ```ini
 lib_deps =
-  https://github.com/InitialChris/Adafruit-GFX-MSP430
-  https://github.com/InitialChris/msp430-ssd1963-gfx
+  https://github.com/InitialChris/msp430-ssd1963-gfx.git
 
 build_flags =
   -Iinclude
@@ -78,13 +83,15 @@ build_flags =
 
 > **Note:** `-Iinclude` is necessary because the driver includes `SSD1963_Config.h` by name from its own compilation unit, which does not inherit the project's `include/` folder.
 
-The [`Adafruit-GFX-MSP430`](https://github.com/InitialChris/Adafruit-GFX-MSP430) fork is required since the official Adafruit GFX library needs C++11 features and headers that the legacy `msp430-gcc` toolchain does not provide.
+PlatformIO resolves the dependencies of a library.json only for libraries it fetches itself: with a local copy (lib_extra_dirs), add the [`https://github.com/InitialChris/msp430-adafruit-gfx.git`](https://github.com/InitialChris/msp430-adafruit-gfx.git) to your lib_deps by hand.
+
+The [`msp430-adafruit-gfx`](https://github.com/InitialChris/msp430-adafruit-gfx) fork is required since the official Adafruit GFX library needs C++11 features and headers that the legacy `msp430-gcc` toolchain does not provide.
 
 ## Configuration
 
 To balance flexibility with zero runtime overhead, pin mappings are defined using a compile-time constant struct.
 
-Create an `SSD1963_Config.h` in your project's `include/` folder  and define your hardware pinout (see [`SSD1963_Config.h`](example/msp430f5529_Hello_World/include/SSD1963_Config.h) as an example):
+Create an `SSD1963_Config.h` in your project's `include/` folder  and define your hardware pinout (see [`SSD1963_Config.h`](examples/include/SSD1963_Config.h) as an example):
 
 ```cpp
 #ifndef SSD1963_CONFIG_H
@@ -138,52 +145,87 @@ void loop() {
 
 ## API Reference
 
-The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`drawPixel`, `fillRect`, `drawLine`, `drawBitmap`, `print`, `setFont`, ...) is available. Hardware-specific entry points:
+The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`drawPixel`, `fillRect`, `drawLine`, `drawBitmap`, `print`, `setFont`, ...) is available.
 
+### Hardware-specific entry points
 | Method | Description |
 | :--- | :--- |
 | `SSD1963_16bit()` | Constructor. |
-| `bool begin()` | Initialize the driver and controller. Returns `false` when the wiring cannot work (RS or WR not connected, a control pin sitting on a data port, both bus halves on the same port); the hardware is not touched in that case. Does **not** clear GRAM. |
-| `void reset()` | Perform a hardware/software reset of the controller and invalidate the cached address window. |
-| `void setRotation(SSD1963_Rotation)` | Set orientation (`DEG_0`, `DEG_90`, `DEG_180`, or `DEG_270`; updates `width()` and `height()`). |
-| `void setMirror(SSD1963_Mirror)` | Set axis mirroring (`NONE`, `MIRROR_X`, `MIRROR_Y`, or `MIRROR_XY`). |
-| `void setBacklight(uint8_t brightness, uint8_t prescaler)` | Set PWM backlight duty (`0`–`255`) and prescaler (optional)|
-| `void enableDisplay(bool)` | Turn panel output on or off while preserving GRAM and PLL state (useful for tear-free full-screen redraws). |
-| `void sleep()` | Enter sleep mode (panel off, controller asleep, bus still active; wait 5 ms before issuing the next command). |
+| `bool begin()` | Initialize the driver and controller. Returns `false` when the wiring cannot work (RS or WR not connected, a control pin is shared with a data port or both bus halves on the same port); Does **not** clear GRAM. |
+| `void setRotation(SSD1963_Rotation/uint8_t)` | Set orientation (`DEG_0`, `DEG_90`, `DEG_180`, or `DEG_270`; updates `width()` and `height()`). |
+| `void setMirror(SSD1963_Mirror)` | Set axis mirroring (`NONE`, `X`, `Y`, or `XY`). |
+| `void setBacklight(uint8_t brightness)` | Set PWM backlight duty (`0`–`255`). |
+| `void setBacklightConfig(uint8_t pwmFreqDivider)` | Set the backlight PWM prescaler (default `0x06`). |
+| `void enableDisplay(bool)` | Turn panel output on or off while preserving GRAM and PLL state. |
+| `void sleep()` | Enter sleep mode (panel off, controller asleep, bus still active). |
 | `void wake()` | Exit sleep mode (the controller automatically turns the display output back on). |
 | `void invertDisplay(bool)` | Enable or disable hardware color inversion. |
-| `void setAddressMode(uint8_t)` | Write raw `0x36` (`MADCTL`) register bits for address modes not covered by `setRotation()` / `setMirror()`. |
-| `void writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Open an address window and stream a row-major RGB565 pixel buffer. |
+| `void writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Open an address window and stream a row-major RGB565 pixel buffer (no clipping: an out-of-bounds rectangle is ignored). |
 | `void pushColors(const uint16_t *data, uint32_t n)` | Stream `n` RGB565 pixels into the currently open address window (leaves the window open). |
 | `void pushColors(const uint16_t *data, int16_t w, int16_t h)` | Same as above, but reorders a `w × h` buffer when oriented at 90° or 270°. |
+| `uint8_t availablePages()` | Number of full-screen pages that fit in the frame buffer. |
+| `bool setPage(uint8_t page)` | Select the page that drawing calls write to. Returns `false` if the page does not exist. |
+| `bool showPage(uint8_t page)` | Show a page on the panel. Returns `false` if the page does not exist. |
+| `void nextPage()` / `void previousPage()` | Move the write page forward or back, circular. |
+| `void showNextPage()` / `void showPreviousPage()` | Show the next or previous page, circular. |
+| `uint8_t getPage()` / `uint8_t getShownPage()` | Get the current Write page and the page currently being displayed. |
+
+### Pages (Off-Screen Buffers)
+
+Since the SSD1963 frame buffer holds 864 lines of 480 pixels (1,215 KB total, stored at 24-bit RGB888), a 480×272 panel fits in GRAM up to **3 full pages** (`864 / 272 = 3`).
+
+Using multiple pages lets you render an entire frame off-screen before presenting it, eliminating visible redraws and preventing tearing when a frame takes longer than one display refresh cycle to draw:
+
+```cpp
+uint8_t pages = tft.availablePages();   // 3
+
+tft.setPage(1);                         // draw into hidden page 1
+tft.fillScreen(0x0000);
+tft.setTextColor(0xFFFF);
+tft.setCursor(20, 20);
+tft.print("Frame 2");
+
+tft.showPage(1);                        // switch visible frame in a single command
+tft.setPage(0);                         // page 0 is now off-screen and ready to redraw
+```
+
+> **Note:** Because the `TE` (Tearing Effect) pin is not used, page flips are not synchronized with the panel's vertical blanking interval and may occur mid-scan.
+
+For a detailed explanation of the Tearing Effect signal and frame-buffer synchronization on the SSD1963, see the [Solomon Systech SSD1963 Tearing Effect Application Note](http://techtoys.com.hk/Displays/Solomon%20SSD1963%20EVK%20R4_1/AppNotes/Tearing%20Effect%20SSD1963%20Rev0_1.pdf).
 
 
 
 ## Footprint
 
-Measured on an MSP430F5529 with Energia / GCC 4.6 at `-Os`:
+Measured on an **MSP430F5529** with Energia / GCC 4.6 at `-Os`:
 
-| | |
-| :--- | :--- |
-| Driver code, with every method linked (`SSD1963_16bit.cpp`) | 3.6 kB flash |
-| Wiring (`SSD1963_Config`, constant-initialised) | 70 bytes flash |
-| RAM per instance (`sizeof(SSD1963_16bit)`) | 44 bytes |
-
+| Component | Flash | RAM |
+| :--- | ---: | ---: |
+| `SSD1963_16bit.cpp` (graphics primitives & streaming) | 2,622 B | — |
+| `SSD1963_driver.cpp` (one wrapper per datasheet command) | 780 B | — |
+| `SSD1963_cmd.cpp` (power-up, backlight, rotation, mirror) | 646 B | — |
+| `SSD1963_pages.cpp` (multi-page buffer management) | 166 B | — |
+| **Driver code subtotal** (object files, before `--gc-sections`) | **4,214 B** | — |
+| `SSD1963_Config` (constant-initialized pin wiring) | 70 B | 0 B |
+| Driver instance (`sizeof(SSD1963_16bit)`) | — | 52 B |
+| **Total** | **4,284 B** | **52 B** |
 
 ## Examples
 
-| Sketch | What it shows |
-| :--- | :--- |
-| [`example/msp430f5529_Hello_World`](example/msp430f5529_Hello_World) | Feature tour: solid fills, tearing-free transitions, colour bars, primitives, text scaling, rotation/mirroring matrix, bouncing box. |
-| [`example/msp430f5529_Rotation_Test`](example/msp430f5529_Rotation_Test) | Test rotation and mirroring. |
+TODO
 
 
 ## Known Limitations
 
-- **No GRAM readback in graphics primitives:** the 8080 read cycle exists as protected primitives (`busRead()`, `readData()`, `readData8()`), but nothing in the driver uses them yet and they are not part of the public API: the drawing routines are write-only.
-- **No V-sync / tearing control:** The `TE` (tearing effect) output is not monitored and there is no double buffering. For full-screen transitions, blank the panel with `enableDisplay(false)` while redrawing.
+- **No V-sync / tearing control:** The `TE` (tearing effect) output is not monitored, so `showPage()` is not synchronized with the panel refresh and the switch can be seen in the middle of the scan.
 - **Single panel instance:** Relying on a single global `static const` configuration struct restricts the driver to one display instance per build. This can be avoided by refactoring the pin configuration to use C++ templates.
+
+## References
+
+- [Adafruit GFX Library](https://github.com/adafruit/adafruit-gfx-library)
+- [Solomon Systech SSD1963 Datasheet](https://www.hpinfotech.ro/SSD1963.pdf)
+- [Solomon Systech SSD1963 Tearing Effect Application Note (Rev 0.1)](http://techtoys.com.hk/Displays/Solomon%20SSD1963%20EVK%20R4_1/AppNotes/Tearing%20Effect%20SSD1963%20Rev0_1.pdf)
 
 ## License
 
-MIT — see the `LICENSE` file for details.
+MIT — see the [`LICENSE`](LICENSE) file for details.
