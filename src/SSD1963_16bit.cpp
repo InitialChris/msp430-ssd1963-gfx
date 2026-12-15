@@ -340,7 +340,6 @@ void SSD1963_16bit::pushColors(const uint16_t *data, int16_t w, int16_t h) {
 
   SSD1963_Config.cs.high();
 }
-
 /**
  * @brief Open window plus solid stream: the fast path of every fill.
  * @param x Left edge, logical coordinates.
@@ -407,16 +406,17 @@ void SSD1963_16bit::writePixel(int16_t x, int16_t y, uint16_t color) {
  * @param y Top edge of the destination rectangle.
  * @param w Width in pixels.
  * @param h Height in pixels.
- * @param data Row-major source buffer, w * h pixels, RGB565.
+ * @param data Row-major source buffer in RAM, w * h pixels, RGB565.
+ * @note Opaque: every pixel is written, there is no colour key or mask.
  * @note The rectangle must be fully inside the display: there is no clipping
  *       and an out-of-bounds call is silently ignored instead.
  */
-void SSD1963_16bit::writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
+void SSD1963_16bit::drawBitmap565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
   if (w <= 0 || h <= 0 || !data) return;
   if (x < 0 || y < 0 || x + w > _width || y + h > _height) return;
 
   setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)(x + w - 1), (uint16_t)(y + h - 1));
-  pushColors(data, (uint32_t)w * (uint32_t)h);
+  pushColors(data, w, h);
 }
 
 /**
