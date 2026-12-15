@@ -160,7 +160,7 @@ The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`d
 | `void sleep()` | Enter sleep mode (panel off, controller asleep, bus still active). |
 | `void wake()` | Exit sleep mode (the controller automatically turns the display output back on). |
 | `void invertDisplay(bool)` | Enable or disable hardware color inversion. |
-| `void writeRect(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Open an address window and stream a row-major RGB565 pixel buffer (no clipping: an out-of-bounds rectangle is ignored). |
+| `void drawBitmap565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Open an address window and stream a row-major RGB565 buffer from RAM; opaque, no clipping (an out-of-bounds rectangle is ignored). |
 | `void pushColors(const uint16_t *data, uint32_t n)` | Stream `n` RGB565 pixels into the currently open address window (leaves the window open). |
 | `void pushColors(const uint16_t *data, int16_t w, int16_t h)` | Same as above, but reorders a `w × h` buffer when oriented at 90° or 270°. |
 | `uint8_t availablePages()` | Number of full-screen pages that fit in the frame buffer. |
