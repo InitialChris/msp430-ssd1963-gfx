@@ -29,6 +29,10 @@
 # Generated Doxygen output (doxygen Doxyfile)
 docs/doxygen/
 
+# Python bytecode
+__pycache__/
+*.pyc
+
 # OS and temporary files
 .DS_Store
 Thumbs.db
