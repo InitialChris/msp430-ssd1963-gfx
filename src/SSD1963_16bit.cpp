@@ -439,14 +439,15 @@ void SSD1963_16bit::writePixel(int16_t x, int16_t y, uint16_t color) {
  * @brief Draws a w x h RGB565 bitmap at (x, y).
  * @param x Left edge of the destination rectangle.
  * @param y Top edge of the destination rectangle.
+ * @param data Row-major source buffer in RAM, w * h pixels, RGB565.
  * @param w Width in pixels.
  * @param h Height in pixels.
- * @param data Row-major source buffer in RAM, w * h pixels, RGB565.
+ * @note Same argument order as Adafruit_GFX::drawRGBBitmap().
  * @note Opaque: every pixel is written, there is no colour key or mask.
  * @note The rectangle must be fully inside the display: there is no clipping
  *       and an out-of-bounds call is silently ignored instead.
  */
-void SSD1963_16bit::drawFastRGBBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
+void SSD1963_16bit::drawFastRGBBitmap(int16_t x, int16_t y, const uint16_t *data, int16_t w, int16_t h) {
   if (w <= 0 || h <= 0 || !data) return;
   if (x < 0 || y < 0 || x + w > _width || y + h > _height) return;
 
@@ -458,14 +459,15 @@ void SSD1963_16bit::drawFastRGBBitmap(int16_t x, int16_t y, int16_t w, int16_t h
  * @brief Draws a w x h 1-bit bitmap at (x, y), with a background colour.
  * @param x Left edge of the destination rectangle.
  * @param y Top edge of the destination rectangle.
+ * @param bits Row-major source buffer, MSB first, rows padded to whole bytes.
  * @param w Width in pixels.
  * @param h Height in pixels.
- * @param bits Row-major source buffer, MSB first, rows padded to whole bytes.
  * @param color RGB565 colour of the set bits.
  * @param bg RGB565 colour of the cleared bits.
+ * @note Same argument order as Adafruit_GFX::drawBitmap() with a background.
  */
-void SSD1963_16bit::drawFastBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_t *bits, uint16_t color,
-                                  uint16_t bg) {
+void SSD1963_16bit::drawFastBitmap(int16_t x, int16_t y, const uint8_t *bits, int16_t w, int16_t h, uint16_t color,
+                                   uint16_t bg) {
   if (w <= 0 || h <= 0 || !bits) return;
   if (x < 0 || y < 0 || x + w > _width || y + h > _height) return;
 

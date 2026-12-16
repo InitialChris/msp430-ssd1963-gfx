@@ -104,8 +104,8 @@ public:
   void drawPixel(int16_t x, int16_t y, uint16_t color) SSD1963_OVERRIDE;
   void writePixel(int16_t x, int16_t y, uint16_t color) SSD1963_OVERRIDE;
 
-  void drawFastRGBBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data);
-  void drawFastBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_t *bits, uint16_t color, uint16_t bg);
+  void drawFastRGBBitmap(int16_t x, int16_t y, const uint16_t *data, int16_t w, int16_t h);
+  void drawFastBitmap(int16_t x, int16_t y, const uint8_t *bits, int16_t w, int16_t h, uint16_t color, uint16_t bg);
   void writeFillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) SSD1963_OVERRIDE;
   void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) SSD1963_OVERRIDE;
   void fillScreen(uint16_t color) SSD1963_OVERRIDE;
