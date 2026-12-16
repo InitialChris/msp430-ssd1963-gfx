@@ -160,7 +160,8 @@ The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`d
 | `void sleep()` | Enter sleep mode (panel off, controller asleep, bus still active). |
 | `void wake()` | Exit sleep mode (the controller automatically turns the display output back on). |
 | `void invertDisplay(bool)` | Enable or disable hardware color inversion. |
-| `void drawBitmap565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Open an address window and stream a row-major RGB565 buffer from RAM; opaque, no clipping (an out-of-bounds rectangle is ignored). |
+| `void drawFastRGBBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data)` | Draws an RGB565 bitmap, about 8× faster than `Adafruit_GFX::drawRGBBitmap`. No clipping. |
+| `void drawFastBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_t *bits, uint16_t color, uint16_t bg)` | Draws a monochrome bitmap with a background colour, about 6× faster than `Adafruit_GFX::drawBitmap`. No clipping.|
 | `void pushColors(const uint16_t *data, uint32_t n)` | Stream `n` RGB565 pixels into the currently open address window (leaves the window open). |
 | `void pushColors(const uint16_t *data, int16_t w, int16_t h)` | Same as above, but reorders a `w × h` buffer when oriented at 90° or 270°. |
 | `uint8_t availablePages()` | Number of full-screen pages that fit in the frame buffer. |
@@ -169,6 +170,7 @@ The class inherits publicly from `Adafruit_GFX`, so every standard primitive (`d
 | `void nextPage()` / `void previousPage()` | Move the write page forward or back, circular. |
 | `void showNextPage()` / `void showPreviousPage()` | Show the next or previous page, circular. |
 | `uint8_t getPage()` / `uint8_t getShownPage()` | Get the current Write page and the page currently being displayed. |
+
 
 ### Pages (Off-Screen Buffers)
 
