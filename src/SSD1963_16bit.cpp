@@ -16,6 +16,10 @@ SSD1963_16bit::SSD1963_16bit(int16_t w, int16_t h) : Adafruit_GFX(w, h) {
   _shownPage = 0;
   _pageOffsetY = 0;
 
+  _curX = -1;
+  _curY = 0;
+  _curEnd = 0;
+
   _mirror = 0;
   _brightness = 0;
   _pwmFreqDivider = 0x06; 
@@ -150,6 +154,8 @@ uint8_t SSD1963_16bit::readData8(void) {
  *       rewinds the address pointer to the start of the window.
 */
 void SSD1963_16bit::setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+  _curX = -1;   // whoever opened this window may stream into it
+
   // Swap X/Y in software for 90/270 deg rotations.
   if (rotation & 0x01) {
     uint16_t tmp = x0; x0 = y0; y0 = tmp;
@@ -197,6 +203,7 @@ void SSD1963_16bit::setAddrWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_
  */
 void SSD1963_16bit::windowInvalidate(void) {
   _winX0 = 0xFFFF;
+  _curX = -1;
 }
 
 // --------------------------------------------------------------------------
@@ -378,13 +385,42 @@ void SSD1963_16bit::fillRectRaw(int16_t x, int16_t y, int16_t w, int16_t h, uint
  * @param x Horizontal coordinate.
  * @param y Vertical coordinate.
  * @param color RGB565 colour.
- * @note Each pixel opens a 1x1 window (0x2A/0x2B/0x2C): this is the required
- *       GFX primitive, not the fast path.
+ * @note Consecutive pixels share one window: after the first, the controller
+ *       advances the GRAM address by itself and only the colour goes out. A
+ *       pixel that does not follow the open scan line pays the window program
+ *       (0x2A/0x2B/0x2C).
  */
 void SSD1963_16bit::drawPixel(int16_t x, int16_t y, uint16_t color) {
   if (x < 0 || y < 0 || x >= _width || y >= _height) return;
 
-  setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)x, (uint16_t)y);
+  // Hit: the GRAM pointer already sits on this pixel (the address increases by
+  // itself inside the open window), so only the colour goes out.
+  if (x == _curX && y == _curY) {
+    writeData(color);
+    if (rotation & 0x01) {
+      if (y < _curEnd) _curY = (int16_t)(y + 1);
+      else _curX = -1;
+    } else {
+      if (x < _curEnd) _curX = (int16_t)(x + 1);
+      else _curX = -1;
+    }
+    return;
+  }
+
+  // Miss: open the window to the end of the scan line instead of 1x1, at no
+  // extra cost (same three commands, same two coordinate bytes each), so the
+  // pixels that follow in a loop hit the fast path above.
+  if (rotation & 0x01) {
+    _curEnd = (int16_t)(_height - 1);
+    setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)x, (uint16_t)_curEnd);
+    _curX = x;
+    _curY = (y < _curEnd) ? (int16_t)(y + 1) : -1;
+  } else {
+    _curEnd = (int16_t)(_width - 1);
+    setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)_curEnd, (uint16_t)y);
+    _curX = (x < _curEnd) ? (int16_t)(x + 1) : -1;
+    _curY = y;
+  }
   writeData(color);
 }
 
@@ -393,8 +429,7 @@ void SSD1963_16bit::drawPixel(int16_t x, int16_t y, uint16_t color) {
  * @param x Horizontal coordinate.
  * @param y Vertical coordinate.
  * @param color RGB565 colour.
- * @note Each pixel opens a 1x1 window (0x2A/0x2B/0x2C): this is the required
- *       GFX primitive, not the fast path.
+ * @note Alias of drawPixel(), with the same window reuse.
  */
 void SSD1963_16bit::writePixel(int16_t x, int16_t y, uint16_t color) {
   drawPixel(x, y, color);

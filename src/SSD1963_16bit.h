@@ -177,6 +177,10 @@ private:
   uint16_t _winX1;  // Cached column end.
   uint16_t _winY1;  // Cached page end.
 
+  int16_t _curX;    // Next pixel the GRAM pointer will write, -1 when unknown.
+  int16_t _curY;
+  int16_t _curEnd;  // Last coordinate of that scan line (X landscape, Y portrait).
+
   uint8_t  _page;         // Page the drawing calls write to (setPage()).
   uint8_t  _shownPage;    // Page currently visible on the panel (showPage()).
   uint16_t _pageOffsetY;  // Line offset of _page inside the frame buffer.
