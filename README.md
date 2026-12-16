@@ -214,7 +214,12 @@ Measured on an **MSP430F5529** with Energia / GCC 4.6 at `-Os`:
 
 ## Examples
 
-TODO
+Both examples live in the `examples/` PlatformIO project, one environment each:
+
+| Example | Environment | What it shows |
+| :--- | :--- | :--- |
+| [`hello_world`](examples/src/hello_world/) | `pio run -e hello_world` | Feature tour: plain fills against page-flipped ones, primitives, text scaling, an RGB gradient, the four rotations, the four mirrors, and a final screen whose box is double buffered on two pages. |
+| [`serial_streamer`](examples/src/serial_streamer/) | `pio run -e serial_streamer` | Draws RGB565 rectangles received over USB CDC. Driven by [`tools/stream_image.py`](tools/stream_image.py) (`python tools/stream_image.py COM6 image.png`). |
 
 
 ## Known Limitations
