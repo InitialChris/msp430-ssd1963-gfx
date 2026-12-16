@@ -455,6 +455,68 @@ void SSD1963_16bit::drawFastRGBBitmap(int16_t x, int16_t y, int16_t w, int16_t h
 }
 
 /**
+ * @brief Draws a w x h 1-bit bitmap at (x, y), with a background colour.
+ * @param x Left edge of the destination rectangle.
+ * @param y Top edge of the destination rectangle.
+ * @param w Width in pixels.
+ * @param h Height in pixels.
+ * @param bits Row-major source buffer, MSB first, rows padded to whole bytes.
+ * @param color RGB565 colour of the set bits.
+ * @param bg RGB565 colour of the cleared bits.
+ */
+void SSD1963_16bit::drawFastBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_t *bits, uint16_t color,
+                                  uint16_t bg) {
+  if (w <= 0 || h <= 0 || !bits) return;
+  if (x < 0 || y < 0 || x + w > _width || y + h > _height) return;
+
+  const uint16_t byteWidth = (uint16_t)((w + 7) / 8);
+
+  setAddrWindow((uint16_t)x, (uint16_t)y, (uint16_t)(x + w - 1), (uint16_t)(y + h - 1));
+
+  volatile uint8_t *const lp = SSD1963_Config.lo.out;
+  volatile uint8_t *const hp = SSD1963_Config.hi.out;
+  volatile uint8_t *const wp = SSD1963_Config.wr.out;
+  const uint8_t wm = SSD1963_Config.wr.mask;
+
+  // RS before the strobe levels are sampled (see pushColors).
+  SSD1963_Config.rs.high();
+  SSD1963_Config.cs.low();
+
+  const uint8_t w0 = (uint8_t)(*wp & ~wm);
+  const uint8_t w1 = (uint8_t)(w0 | wm);
+
+  if (rotation & 0x01) {
+    // Portrait: the window scans logical Y first, so walk the bitmap column by
+    // column and pick one bit out of each row byte.
+    for (int16_t i = 0; i < w; i++) {
+      const uint8_t mask = (uint8_t)(0x80 >> (i & 7));
+      const uint8_t *p = bits + (i >> 3);
+      for (int16_t j = 0; j < h; j++) {
+        emitPixel(lp, hp, wp, w0, w1, (*p & mask) ? color : bg);
+        p += byteWidth;
+      }
+    }
+  } else {
+    for (int16_t j = 0; j < h; j++) {
+      const uint8_t *src = bits + (uint32_t)j * byteWidth;
+      int16_t i = 0;
+      while (i < w) {
+        uint8_t byte = *src++;
+        int16_t n = (int16_t)(w - i);
+        if (n > 8) n = 8;
+        i = (int16_t)(i + n);
+        while (n--) {
+          emitPixel(lp, hp, wp, w0, w1, (byte & 0x80) ? color : bg);
+          byte = (uint8_t)(byte << 1);
+        }
+      }
+    }
+  }
+
+  SSD1963_Config.cs.high();
+}
+
+/**
    * @brief Same as fillRect(), kept for Adafruit_GFX.
    * @param x Left edge.
    * @param y Top edge.
