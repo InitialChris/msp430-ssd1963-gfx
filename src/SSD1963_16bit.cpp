@@ -446,7 +446,7 @@ void SSD1963_16bit::writePixel(int16_t x, int16_t y, uint16_t color) {
  * @note The rectangle must be fully inside the display: there is no clipping
  *       and an out-of-bounds call is silently ignored instead.
  */
-void SSD1963_16bit::drawBitmap565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
+void SSD1963_16bit::drawFastRGBBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *data) {
   if (w <= 0 || h <= 0 || !data) return;
   if (x < 0 || y < 0 || x + w > _width || y + h > _height) return;
 
