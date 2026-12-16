@@ -203,14 +203,14 @@ Measured on an **MSP430F5529** with Energia / GCC 4.6 at `-Os`:
 
 | Component | Flash | RAM |
 | :--- | ---: | ---: |
-| `SSD1963_16bit.cpp` (graphics primitives & streaming) | 2,622 B | — |
+| `SSD1963_16bit.cpp` (bus, window, streaming, graphics primitives) | 3,052 B | — |
 | `SSD1963_driver.cpp` (one wrapper per datasheet command) | 780 B | — |
 | `SSD1963_cmd.cpp` (power-up, backlight, rotation, mirror) | 646 B | — |
 | `SSD1963_pages.cpp` (multi-page buffer management) | 166 B | — |
-| **Driver code subtotal** (object files, before `--gc-sections`) | **4,214 B** | — |
+| **Driver code subtotal** (object files, before `--gc-sections`) | **4,644 B** | — |
 | `SSD1963_Config` (constant-initialized pin wiring) | 70 B | 0 B |
-| Driver instance (`sizeof(SSD1963_16bit)`) | — | 52 B |
-| **Total** | **4,284 B** | **52 B** |
+| Driver instance (`sizeof(SSD1963_16bit)`) | — | 58 B |
+| **Total** | **4,714 B** | **58 B** |
 
 ## Examples
 
